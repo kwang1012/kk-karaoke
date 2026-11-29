@@ -1,7 +1,8 @@
+import CopyText from 'src/components/CopyText';
 import { useQueryClient } from '@tanstack/react-query';
 import { editorLyricsQuery, lyricsInfoQuery, invalidateEditorLyrics } from 'src/apis/lyrics';
 import {
-  ArrowDownUp, AudioLines, ClipboardPaste, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Undo2,
+  ArrowDownUp, AudioLines, ClipboardPaste, Users, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Undo2,
 } from 'lucide-react';
 import * as OpenCC from 'opencc-js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,8 +14,8 @@ import ConfirmDialog from 'src/components/LyricsEditor/ConfirmDialog';
 import type { LyricsInfo } from 'src/components/LyricsEditor/info';
 import LineRow, { type RowActions } from 'src/components/LyricsEditor/LineRow';
 import {
-  activeIndex, alignmentSignature, formatLrc, insertAfter, mapText, newRow, nudge, parseLrc, problems, removeAt, setText,
-  renameWordInRow, setTime, setWords, shiftAll, sortRows, splitPlain, type Row,
+  activeIndex, alignmentSignature, formatLrc, insertAfter, mapText, newRow, nextWord, nudge, parseLrc, problems, removeAt, setText, splitWords, stampWord,
+  pasteLines, renameWordInRow, setTime, setWords, shiftAll, sortRows, splitPlain, type Row,
 } from 'src/components/LyricsEditor/model';
 import type { PlayerHandle } from 'src/components/LyricsEditor/Player';
 import Provenance from 'src/components/LyricsEditor/Provenance';
@@ -43,6 +44,8 @@ const GIVE_UP_AFTER_MS = 10 * 60_000;
 // Aligning listens to the whole song the first time, which takes longer than a search.
 const ALIGN_SLOW_AFTER_MS = 30_000;
 const ALIGN_STUCK_AFTER_MS = 150_000;
+// Timing a word: a press lands this long after the word was sung.
+const TAP_LATENCY_S = 0.1;
 
 export default function LyricsEditor({
   track, progress = 0, playing = false, playerRef, onDirtyChange, onChanged,
@@ -81,6 +84,24 @@ export default function LyricsEditor({
   const [alignKnown, setAlignKnown] = useState(false);
   const [alignScore, setAlignScore] = useState<number | null>(null);
   const [chooseOpen, setChooseOpen] = useState(false);
+  // Singer parts are rarely used, so they stay out of the way unless asked for (or the lyrics already have them).
+  const [singerPref, setSingerPref] = useState<boolean | null>(() => {
+    try {
+      const saved = localStorage.getItem('lyricsEditor.singers');
+      return saved === null ? null : saved === '1';
+    } catch {
+      return null;
+    }
+  });
+  const showSinger = singerPref ?? rows.some((r) => r.singer);
+  const toggleSinger = () => {
+    setSingerPref(!showSinger);
+    try {
+      localStorage.setItem('lyricsEditor.singers', showSinger ? '0' : '1');
+    } catch { /* the choice just is not remembered */ }
+  };
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   // The sheet in the editor was picked from the candidates list: a save records where it came from.
   const [origin, setOrigin] = useState<ReturnType<typeof originOf> | null>(null);
 
@@ -210,6 +231,13 @@ export default function LyricsEditor({
       select: setSelected,
       setTime: (i, time) => commit((r) => setTime(r, i, time)),
       setText: (i, text) => commit((r) => setText(r, i, text), `text-${rowsRef.current[i]?.id}`),
+      pasteLines: (i, start, end, text) => {
+        const result = pasteLines(rowsRef.current, i, start, end, text);
+        if (!result) return false;
+        pendingFocus.current = result.focus;
+        commit(() => result.rows);
+        return true;
+      },
       setSinger: (i, singer) => commit((r) => r.map((row, j) => j === i ? { ...row, singer } : row)),
       stamp: stampAt,
       nudge: (i, delta) => commit((r) => nudge(r, i, delta), `nudge-${rowsRef.current[i]?.id}`),
@@ -218,6 +246,12 @@ export default function LyricsEditor({
         if (time === null || time === undefined) return;
         playerRef?.current?.seek(Math.max(0, time - 0.5));
         playerRef?.current?.play();
+      },
+      insertAbove: (i) => {
+        const row = newRow();
+        pendingFocus.current = row.id;
+        commit((r) => insertAfter(r, i - 1, row));
+        setSelected(i);
       },
       insertBelow: (i) => {
         const row = newRow();
@@ -248,12 +282,23 @@ export default function LyricsEditor({
           commit((r) => insertAfter(r, i, row));
         }
       },
+      stampWord: (i, k) => {
+        const now = playerRef?.current?.getTime() ?? progressRef.current;
+        commit((r) => stampWord(r, i, k, now - TAP_LATENCY_S));
+        setAlignKnown(true);
+        // Straight on to the next word, wherever it is, ready for the next Enter.
+        const next = nextWord(rowsRef.current, i, k);
+        if (!next) return say('ok', t('editor.tapDone'));
+        const id = rowsRef.current[next.i]?.id;
+        setSelected(next.i);
+        setTimeout(() => document.querySelector<HTMLInputElement>(`[data-word="${id}:${next.k}"]`)?.focus(), 0);
+      },
       register: (id, el) => {
         if (el) rowEls.current.set(id, el);
         else rowEls.current.delete(id);
       },
     }),
-    [commit, stampAt, playerRef]
+    [commit, stampAt, playerRef, say, t]
   );
 
   // Enter times the selected line wherever the focus is, except in a field (where it edits) or on
@@ -273,15 +318,19 @@ export default function LyricsEditor({
     return () => window.removeEventListener('keydown', onEnter);
   }, [view, stampAt]);
 
+
   // ---- saving -------------------------------------------------------------------------
 
   const save = useCallback(async () => {
+    if (savingRef.current) return;
     const { rows: toSave, headers: head } = view === 'raw' ? parseLrc(rawText) : { rows: rowsRef.current, headers };
     if (toSave.length === 0 || problems(toSave).untimed > 0) {
       say('error', toSave.length === 0 ? t('editor.invalid') : t('editor.needsTime', { count: problems(toSave).untimed }));
       return;
     }
     const content = formatLrc(toSave, head, true);
+    savingRef.current = true;
+    setSaving(true);
     try {
       const aligned = alignKnown && view === 'lines' ? alignedPayload(toSave, alignScore) : undefined;
       const metadataRows = view === 'raw' ? attachSaved(toSave, richPayload(rowsRef.current)) : toSave;
@@ -305,6 +354,9 @@ export default function LyricsEditor({
     } catch (err) {
       console.error(err);
       say('error', t('editor.failed'));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   }, [view, rawText, headers, track.id, reset, say, t, onChanged, alignKnown, alignScore, origin, client]);
 
@@ -530,10 +582,10 @@ export default function LyricsEditor({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 p-2" onKeyDown={onKeyDown}>
+    <div className="flex h-full min-h-0 min-w-0 flex-col gap-3 p-2" onKeyDown={onKeyDown}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-bold">♪ {track.name}</h1>
+          <h1 className="min-w-0 text-2xl font-bold">{track.id ? <CopyText value={track.name}>♪ {track.name}</CopyText> : <span className="block truncate">♪ {track.name}</span>}</h1>
           <p className="truncate text-sm text-muted-foreground">{track.artists.map((a) => a.name).join(', ')}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -561,7 +613,10 @@ export default function LyricsEditor({
             </Button>
           </Tooltip>
           {dirty && <Button variant="outline" onClick={revert}>{t('editor.cancelChanges')}</Button>}
-          <Button disabled={!dirty || issues.untimed > 0} onClick={save}>{t('editor.saveChanges')}</Button>
+          <Button disabled={!dirty || issues.untimed > 0 || saving} onClick={save}>
+            {saving && <Loader2 className="animate-spin" />}
+            {saving ? t('editor.saving') : t('editor.saveChanges')}
+          </Button>
         </div>
       </div>
 
@@ -606,6 +661,7 @@ export default function LyricsEditor({
           {issues.untimed > 0 && <span className="mr-2 text-sm text-amber-600 dark:text-amber-400">{t('editor.needsTime', { count: issues.untimed })}</span>}
           {view === 'lines' && tool(t('editor.undo'), undo, <Undo2 className="size-5" />, { disabled: !canUndo })}
           {view === 'lines' && tool(t('editor.redo'), redo, <Redo2 className="size-5" />, { disabled: !canRedo })}
+          {view === 'lines' && tool(t('editor.singerParts'), toggleSinger, <Users className="size-5" />, { pressed: showSinger })}
           {view === 'lines' && tool(t('editor.follow'), () => setFollow((f) => !f), <LocateFixed className="size-5" />, { pressed: follow })}
           <Shortcuts />
         </div>
@@ -640,7 +696,7 @@ export default function LyricsEditor({
             onMouseDown={() => listRef.current?.focus({ preventScroll: true })}
           >
             {rows.map((row, i) => (
-              <LineRow key={row.id} row={row} index={i} active={i === active} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
+              <LineRow key={row.id} showSinger={showSinger} row={row} index={i} active={i === active} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
             ))}
             <div className="p-2">
               <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => actions.insertBelow(rows.length - 1)}>

@@ -13,7 +13,7 @@ import time
 from config import DOWNLOAD_MAX_S, DOWNLOAD_MIN_KIBPS, DOWNLOAD_SLOW_FOR_S, YTDLP_COOKIES_FILE, YTDLP_PROXY
 from utils import RAW_AUDIO_DIR
 
-_s2t_converter = opencc.OpenCC('s2t')
+_s2t_converter = opencc.OpenCC('s2tw')
 _t2s_converter = opencc.OpenCC('t2s')
 
 
@@ -230,6 +230,23 @@ def _download(sid: str, search_term: str, url: str) -> None:
     print(f"Downloaded audio to {mp3_path}")
 
 
+# OpenCC's phrase table picks 幹 for 干 after words like 一起/還沒, so 干杯 (cheers) and "tears not yet
+# dry" come out wrong. Fix the unambiguous cases; 幹嘛 / 幹掉 / 沒幹過 are legitimately 幹 and stay.
+_GAN_FIXES = [
+    (re.compile(r'幹杯'), '乾杯'),
+    (re.compile(r'(淚|汗|血|墨|髮|衣服)(還)?沒幹(?!過|嘛|什麼|麼|啥)'), r'\1\2沒乾'),
+    (re.compile(r'還沒幹(?=[\s,，.。!！?？]*$)', re.M), '還沒乾'),  # "not dry yet" closing a line
+]
+
+
+def to_traditional(text: str) -> str:
+    """Simplified -> Taiwan Traditional, with the 干 corrections applied."""
+    out = _s2t_converter.convert(text)
+    for pattern, repl in _GAN_FIXES:
+        out = pattern.sub(repl, out)
+    return out
+
+
 def _has_simplified_chinese(text: str) -> bool:
     """Check if text contains simplified Chinese by comparing with its traditional conversion."""
     # Strip LRC timestamps to only check lyric content
@@ -245,9 +262,9 @@ def _convert_lrc_to_traditional(lrc: str) -> str:
         match = re.match(r'((?:\[.*?\])+)(.*)', line)
         if match:
             timestamps, text = match.groups()
-            lines.append(timestamps + _s2t_converter.convert(text))
+            lines.append(timestamps + to_traditional(text))
         else:
-            lines.append(_s2t_converter.convert(line))
+            lines.append(to_traditional(line))
     return '\n'.join(lines)
 
 

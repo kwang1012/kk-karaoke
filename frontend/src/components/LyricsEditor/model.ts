@@ -251,6 +251,125 @@ export const wordsOutOfOrder = (words: AlignedWord[]): Set<number> => {
 export const setWords = (rows: Row[], i: number, words: AlignedWord[]): Row[] =>
   rows.map((r, j) => (j === i ? { ...r, words, end: words.length ? Math.max(...words.map((w) => w.end)) : undefined } : r));
 
+// ---- tapping words in while the song plays -----------------------------------------------
+
+/** A word whose end is not known yet lasts this long; the next tap replaces it. */
+const OPEN_WORD_S = 0.3;
+/** The last word of a line ends at the next line's first tap, but a line is not held through a long break. */
+const LAST_WORD_MAX_S = 1.5;
+
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+
+/**
+ * The words of a line, as they are tapped in: each Chinese, Japanese or Korean character is a word, and so is each
+ * run of other letters. Punctuation stays with the word before it and spaces with the word they follow, so putting
+ * the words back together gives the line.
+ */
+export function splitWords(text: string): string[] {
+  const out: string[] = [];
+  let pending = '';
+  const chars = [...text.trim()];
+  for (let n = 0; n < chars.length; n++) {
+    const c = chars[n];
+    const last = out.length - 1;
+    if (CJK.test(c)) {
+      out.push(pending + c);
+      pending = '';
+    } else if (/\s/.test(c) || (!/[\p{L}\p{N}]/u.test(c) && c !== "'" && c !== '’')) {
+      // a space or punctuation ends up on the word before; at the start of the line it waits for the first word
+      if (last >= 0) out[last] += c;
+      else pending += c;
+    } else if (last >= 0 && !CJK.test(chars[n - 1]) && /[\p{L}\p{N}'’]/u.test(chars[n - 1])) {
+      out[last] += c; // the next letter of a word already begun
+    } else {
+      out.push(pending + c);
+      pending = '';
+    }
+  }
+  return out;
+}
+
+/** Where the next tap goes: the first word of the first line from `i` that has any. */
+export function firstWordFrom(rows: Row[], i: number): { i: number; k: number } | null {
+  for (let j = Math.max(0, i); j < rows.length; j++) if (splitWords(rows[j].text).length) return { i: j, k: 0 };
+  return null;
+}
+
+/** The word after (i, k) in the lyrics, or null at the end. */
+export function nextWord(rows: Row[], i: number, k: number): { i: number; k: number } | null {
+  if (k + 1 < splitWords(rows[i]?.text ?? '').length) return { i, k: k + 1 };
+  return firstWordFrom(rows, i + 1);
+}
+
+/** The word before (i, k), or null at the start. */
+export function prevWord(rows: Row[], i: number, k: number): { i: number; k: number } | null {
+  if (k > 0) return { i, k: k - 1 };
+  for (let j = i - 1; j >= 0; j--) {
+    const n = splitWords(rows[j].text).length;
+    if (n) return { i: j, k: n - 1 };
+  }
+  return null;
+}
+
+/**
+ * Word `k` of line `i` is sung at `time`. The word before it ends there (the last word of the line before ends
+ * there too, unless that is a long way off), and the line starts when its first word does. Words after it wait
+ * for their own taps, so tapping a line again from a word replaces whatever came after.
+ */
+export function tapWord(rows: Row[], i: number, k: number, time: number): Row[] {
+  const row = rows[i];
+  const tokens = row ? splitWords(row.text) : [];
+  if (!row || k >= tokens.length) return rows;
+  const at = round2(Math.max(0, time));
+  const open = round2(at + OPEN_WORD_S);
+
+  const kept = row.words && row.words.length === tokens.length && row.words.every((w, n) => w.text.trim() === tokens[n].trim()) && k > 0;
+  const base: AlignedWord[] = kept ? row.words! : tokens.map((text) => ({ text, start: at, end: open }));
+  const words = base.map((w, n) => {
+    if (n < k) return n === k - 1 ? { ...w, end: round2(Math.max(w.start + MIN_WORD_S, at)) } : w;
+    return n === k ? { ...w, start: at, end: open } : { ...w, start: open, end: open };
+  });
+
+  return rows.map((r, j) => {
+    if (j === i) return { ...r, time: k === 0 ? at : r.time, words, end: Math.max(...words.map((w) => w.end)), guess: undefined };
+    if (k === 0 && j === lastLineWithWordsBefore(rows, i) && r.words?.length) {
+      const w = r.words;
+      const final = w[w.length - 1];
+      const end = round2(Math.max(final.start + MIN_WORD_S, Math.min(at, final.start + LAST_WORD_MAX_S)));
+      const next = [...w.slice(0, -1), { ...final, end }];
+      return { ...r, words: next, end: Math.max(...next.map((x) => x.end)) };
+    }
+    return r;
+  });
+}
+
+/**
+ * Word `k` of line `i` starts at `time`: only that word moves (keeping its length), the word before it ends
+ * there, and the other words stay as they are, so a word that was off can be fixed without redoing the line.
+ * A line whose words are not timed yet is timed from this word on, like `tapWord`.
+ */
+export function stampWord(rows: Row[], i: number, k: number, time: number): Row[] {
+  const row = rows[i];
+  const tokens = row ? splitWords(row.text) : [];
+  if (!row || k >= tokens.length) return rows;
+  const words = row.words;
+  if (!words || words.length !== tokens.length || !words.every((w, n) => w.text.trim() === tokens[n].trim())) return tapWord(rows, i, k, time);
+
+  const at = round2(Math.max(0, time));
+  const next = words.map((w, n) => {
+    if (n === k) return { ...w, start: at, end: round2(at + Math.max(w.end - w.start, w.end > w.start ? 0 : OPEN_WORD_S, MIN_WORD_S)) };
+    if (n === k - 1) return { ...w, end: round2(Math.max(w.start + MIN_WORD_S, at)) };
+    return w;
+  });
+  const first = next[0].start;
+  return rows.map((r, j) => (j === i ? { ...r, time: k === 0 ? first : r.time, words: next, end: Math.max(...next.map((x) => x.end)), guess: undefined } : r));
+}
+
+const lastLineWithWordsBefore = (rows: Row[], i: number): number => {
+  for (let j = i - 1; j >= 0; j--) if (splitWords(rows[j].text).length) return j;
+  return -1;
+};
+
 export function insertAfter(rows: Row[], i: number, row: Row = newRow()): Row[] {
   return [...rows.slice(0, i + 1), row, ...rows.slice(i + 1)];
 }
@@ -260,6 +379,24 @@ export const removeAt = (rows: Row[], i: number): Row[] => rows.filter((_, j) =>
 /** Plain lyrics: a row per non-empty line, none of them timed yet. */
 export const splitPlain = (text: string): Row[] =>
   text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => newRow(l));
+
+/**
+ * Paste several lines into the text of row `i` (replacing the selection start..end): the first line joins
+ * what was before the caret, the last joins what was after it, and the lines between become new rows.
+ * Lines carrying `[mm:ss]` tags keep their times. Returns null when the paste is not multi-line.
+ */
+export function pasteLines(rows: Row[], i: number, start: number, end: number, pasted: string): { rows: Row[]; focus: number } | null {
+  const lines = parseLrc(pasted).rows;
+  if (lines.length < 2 || !rows[i]) return null;
+  const row = rows[i];
+  const before = row.text.slice(0, start);
+  const after = row.text.slice(end);
+  const last = lines.length - 1;
+  const head = forgetAlignment({ ...row, text: before + lines[0].text });
+  if (lines[0].time !== null && before.trim() === '') head.time = lines[0].time;
+  const tail = lines.slice(1).map((l, k) => (k === last - 1 ? { ...l, text: l.text + after } : l));
+  return { rows: [...rows.slice(0, i), head, ...tail, ...rows.slice(i + 1)], focus: tail[tail.length - 1].id };
+}
 
 export const mapText = (rows: Row[], fn: (text: string) => string): Row[] =>
   rows.map((r) => {

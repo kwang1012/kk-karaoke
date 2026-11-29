@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import statistics
+import time
 import unicodedata
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
@@ -32,6 +33,7 @@ from ytmusicapi import YTMusic
 from services import audio_check, providers, transcribe, word_timing
 from services.downloader import (
     _convert_lrc_to_traditional,
+    to_traditional,
     _fetch_lrclib,
     _has_simplified_chinese,
     fetch_lrclib_record,
@@ -57,7 +59,6 @@ MIN_MATCHED_LINES = 5
 Lines = list[tuple[float, str]]
 
 _t2s = opencc.OpenCC("t2s").convert
-_t2tw = opencc.OpenCC("s2t").convert
 _ytm: Optional[YTMusic] = None
 
 
@@ -208,6 +209,7 @@ def sibling_songs(
             hits += _client().search(f"{name} {title}", filter="songs", limit=limit)
         except Exception as e:  # noqa: BLE001
             log.warning("YT Music sibling lookup failed for %r: %r", title, e)
+            providers.note_unavailable("ytmusic")
     wanted = providers.title_variants(title)
     wanted_folded = {_norm(w) for w in wanted} - {""}
     found: list[Recording] = []
@@ -319,6 +321,7 @@ def fetch_ytmusic_lines(video_id: str) -> Optional[Lines]:
         res = _client().get_lyrics(browse_id, timestamps=True)
     except Exception as e:  # noqa: BLE001
         log.warning("YT Music lyrics failed for %s: %r", video_id, e)
+        providers.note_unavailable("ytmusic")
         return None
     if not res or not res.get("hasTimestamps"):
         return None
@@ -463,6 +466,30 @@ def find_lyrics(
     return None
 
 
+# A provider that errors looks like one without the song. When none had it and some could not be asked,
+# the song may well exist: ask again shortly before settling for a transcript.
+OUTAGE_ATTEMPTS = 3
+OUTAGE_PAUSE_S = 20.0
+
+
+def find_lyrics_checked(*args, finder=None, **kwargs) -> tuple[Optional[LyricsResult], list[str]]:
+    """
+    `find_lyrics`, asked again (with a growing pause) while nothing was found and some provider could
+    not be reached. Returns the result and the providers that were still down on the last try:
+    an empty list with no result means every provider answered and none had the song.
+    """
+    down: set = set()
+    for attempt in range(OUTAGE_ATTEMPTS):
+        with providers.watch_outages() as down:
+            result = (finder or find_lyrics)(*args, **kwargs)
+        if result or not down:
+            return result, sorted(down)
+        if attempt + 1 < OUTAGE_ATTEMPTS:
+            log.info("No lyrics, and %s could not be asked; trying again in %.0fs", sorted(down), OUTAGE_PAUSE_S * 2 ** attempt)
+            time.sleep(OUTAGE_PAUSE_S * 2 ** attempt)
+    return None, sorted(down)
+
+
 @dataclass
 class PlainLyrics:
     text: str
@@ -505,7 +532,7 @@ def find_plain_lyrics(
         return None
     text = text.strip()
     if _has_simplified_chinese(text):
-        text = _t2tw(text)
+        text = to_traditional(text)
     return PlainLyrics(text, source, video_id)
 
 
@@ -515,6 +542,7 @@ def fetch_ytmusic_plain(video_id: str) -> Optional[str]:
         res = _client().get_lyrics(browse_id) if browse_id else None
     except Exception as e:  # noqa: BLE001
         log.warning("YT Music plain lyrics failed for %s: %r", video_id, e)
+        providers.note_unavailable("ytmusic")
         return None
     text = res.get("lyrics") if res else None
     return text if isinstance(text, str) else None
@@ -873,30 +901,6 @@ def sheet_script_mismatch(track_id: str, vocal_path: str) -> bool:
     if script == "latin":
         return sung in ("zh", "yue", "ja", "ko")
     return sung == "en"
-
-
-# --- lyrics heard from the audio ------------------------------------------------
-
-def add_heard_lyrics(track_id: str, vocal_path: str, video_id: Optional[str]) -> int:
-    """
-    Last resort: transcribe the vocal stem into a timed sheet (with word timing). Does nothing
-    when the track already has timed or plain lyrics. Returns the number of lines saved.
-    """
-    meta = read_meta(track_id)
-    if r2.exists("lyrics", track_id) or meta.get("plain"):
-        return 0
-    heard = transcribe.transcribe_vocals(vocal_path)
-    if not heard:
-        return 0
-    lines: Lines = [(line.start, line.text) for line in heard]
-    result = LyricsResult(format_lrc(lines), "whisper", "approximate", video_id,
-                          notes=["No provider has this song; transcribed from the audio, so words may be wrong"])
-    save_result(track_id, result)
-    saved = read_meta(track_id)
-    saved["words"] = {_cs(line.start): [[s, e, t] for s, e, t in line.words] for line in heard if line.words}
-    saved["word_source"] = "whisper"
-    write_meta(track_id, saved)
-    return len(lines)
 
 
 # --- looking again --------------------------------------------------------------

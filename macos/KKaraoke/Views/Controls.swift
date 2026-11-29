@@ -208,16 +208,29 @@ struct AppMenu<Items: View>: View {
   var label: LocalizedStringKey = "More options"
   var icon = "ellipsis"
   var width: CGFloat = 210
+  /// A person's avatar to show instead of the icon: the menu is then that person's.
+  var profile: (avatar: String, name: String)?
   @ViewBuilder var items: () -> Items
   @State private var open = false
 
-  var body: some View {
-    Button {
-      open.toggle()
-    } label: {
-      LucideIcon(icon, size: 18).foregroundStyle(open ? Color.primary : .secondary)
+  @ViewBuilder private var trigger: some View {
+    if let profile {
+      Button { open.toggle() } label: {
+        UserAvatar(avatar: profile.avatar, name: profile.name)
+          .overlay { Circle().stroke(Color.primary.opacity(open ? 0.6 : 0), lineWidth: 2) }
+      }
+      .buttonStyle(.plain).stableCursor(.link)
+    } else {
+      Button { open.toggle() } label: {
+        LucideIcon(icon, size: 18).foregroundStyle(open ? Color.primary : .secondary)
+      }
+      .buttonStyle(WebIconButtonStyle())
     }
-    .buttonStyle(WebIconButtonStyle()).help(label).accessibilityLabel(label)
+  }
+
+  var body: some View {
+    trigger
+    .help(label).accessibilityLabel(label)
     .dropdown(isPresented: $open, edge: .trailing, width: width) {
       VStack(alignment: .leading, spacing: 1) { items() }.padding(6)
     }

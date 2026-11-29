@@ -1,21 +1,24 @@
 import type { LyricSinger } from 'src/models/spotify';
 import { memo, useState } from 'react';
-import { AudioLines, CircleHelp, Clock3, CornerDownRight, Minus, Play, Plus, TriangleAlert, Trash2 } from 'lucide-react';
+import { CircleHelp, Clock3, CornerDownRight, CornerUpRight, Minus, Play, Plus, TriangleAlert, Trash2 } from 'lucide-react';
 import { IconButton } from 'src/components/ui/button';
 import { Tooltip } from 'src/components/ui/tooltip';
 import { cn } from 'src/lib/utils';
 import { useT } from 'src/i18n';
-import { formatTime, parseTime, type AlignedWord, type Row } from './model';
-import WordEditor from './WordEditor';
+import { formatTime, parseTime, splitWords, type AlignedWord, type Row } from './model';
 
 export type RowActions = {
   setSinger: (index: number, singer: LyricSinger | null) => void;
   select: (index: number) => void;
   setTime: (index: number, time: number | null) => void;
   setText: (index: number, text: string) => void;
+  pasteLines: (index: number, start: number, end: number, text: string) => boolean;
   stamp: (index: number) => void;
   nudge: (index: number, delta: number) => void;
   playFrom: (index: number) => void;
+  /** Word `k` starts now (Enter in its box), and the caret moves on to the next word. */
+  stampWord: (index: number, k: number) => void;
+  insertAbove: (index: number) => void;
   insertBelow: (index: number) => void;
   remove: (index: number) => void;
   focusNext: (index: number) => void;
@@ -28,15 +31,85 @@ export type RowActions = {
 
 const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
-type Props = { singers: LyricSinger[]; row: Row; index: number; active: boolean; selected: boolean; outOfOrder: boolean; actions: RowActions };
+type Props = { singers: LyricSinger[]; showSinger: boolean; row: Row; index: number; active: boolean; selected: boolean; outOfOrder: boolean; actions: RowActions };
+
+/** One word of a line in its own box: Enter or leaving the box applies the edit, Escape drops it. */
+function BoxInput({ value, label, wordId, timed, rowId, placeholder, className, onCommit, onPaste, onEnter, onStamp, onFocus }: {
+  value: string; label: string; wordId?: string; timed?: boolean; rowId?: number; placeholder?: string; className?: string;
+  onCommit: (text: string) => void; onPaste: (e: React.ClipboardEvent<HTMLInputElement>) => void; onEnter: () => void; onStamp: () => void; onFocus?: () => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const finish = () => {
+    if (draft !== null) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <input
+      value={draft ?? value}
+      placeholder={placeholder}
+      spellCheck={false}
+      aria-label={label}
+      data-row-text={rowId}
+      data-word={wordId}
+      onFocus={onFocus}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={finish}
+      onPaste={onPaste}
+      onKeyDown={(e) => {
+        if (composing(e)) return;
+        if (e.key === 'Escape') setDraft(null);
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          // A word box: Enter first applies a text edit that is still pending, otherwise it times the word.
+          const editing = wordId !== undefined && draft !== null && draft.trim() !== value;
+          finish();
+          if (e.metaKey || e.ctrlKey) onStamp();
+          else if (!editing) onEnter();
+        }
+      }}
+      className={cn(
+        'h-8 rounded-md border bg-background px-1.5 text-base outline-none [field-sizing:content] min-w-6 focus:border-ring focus:ring-2 focus:ring-ring/30',
+        timed ? 'border-primary/50' : 'border-dashed text-muted-foreground',
+        className
+      )}
+    />
+  );
+}
 
 /** One lyric line: its time, its words, and what can be done to it. */
-function LineRow({ row, index, active, selected, outOfOrder, actions, singers }: Props) {
+function LineRow({ row, index, active, selected, outOfOrder, actions, singers, showSinger }: Props) {
   const t = useT();
   // While the time is being typed it is text; it becomes a time when the field is left.
   const [draft, setDraft] = useState<string | null>(null);
-  const [wordsOpen, setWordsOpen] = useState(false);
   const untimed = row.time === null;
+  // The line as boxes, one per word. Words that have been timed keep their timing when one is corrected.
+  const boxes = row.words?.length
+    ? row.words.map((w, k) => ({ text: w.text.trim(), k })).filter((b) => b.text)
+    : splitWords(row.text).map((text) => ({ text: text.trim(), k: undefined as number | undefined }));
+  const tokens = splitWords(row.text);
+
+  const editBox = (n: number, text: string) => {
+    const box = boxes[n];
+    if (!box || !text.trim() || text.trim() === box.text) return;
+    if (box.k !== undefined) actions.renameWord(index, box.k, text.trim());
+    else {
+      const next = [...tokens];
+      next[n] = text.trim() + (tokens[n].match(/\s*$/)?.[0] ?? '');
+      actions.setText(index, next.join(''));
+    }
+  };
+  const addText = (text: string) => {
+    if (!text.trim()) return;
+    const space = /[A-Za-z0-9]$/.test(row.text) && /^[A-Za-z0-9]/.test(text) ? ' ' : '';
+    actions.setText(index, row.text + space + text.trim());
+  };
+  /** Multi-line paste goes to the line as a whole; `before` is how much of the line is left of this box. */
+  const onPasteIn = (e: React.ClipboardEvent<HTMLInputElement>, before: number) => {
+    const el = e.currentTarget;
+    const start = before + (el.selectionStart ?? el.value.length);
+    const end = before + (el.selectionEnd ?? el.value.length);
+    if (actions.pasteLines(index, start, end, e.clipboardData.getData('text'))) e.preventDefault();
+  };
 
   const finishTime = () => {
     if (draft === null) return;
@@ -86,7 +159,11 @@ function LineRow({ row, index, active, selected, outOfOrder, actions, singers }:
           onBlur={finishTime}
           onKeyDown={(e) => {
             if (composing(e)) return;
-            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              setDraft(null);
+              actions.stamp(index);
+            } else if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
             if (e.key === 'Escape') setDraft(null);
           }}
           className={cn(
@@ -106,26 +183,34 @@ function LineRow({ row, index, active, selected, outOfOrder, actions, singers }:
           </Tooltip>
         )}
       </div>
-      <input
-        value={row.text}
-        placeholder={row.time !== null && row.text === '' ? t('editor.instrumental') : t('editor.textPlaceholder')}
-        spellCheck={false}
-        aria-label={t('editor.textPlaceholder')}
-        data-row-text={row.id}
-        onFocus={() => actions.select(index)}
-        onChange={(e) => actions.setText(index, e.target.value)}
-        onKeyDown={(e) => {
-          // Enter while an IME is composing only confirms the candidate; it must not move or stamp the line.
-          if (composing(e)) return;
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            if (e.metaKey || e.ctrlKey) actions.stamp(index);
-            else actions.focusNext(index);
-          }
-        }}
-        className="h-8 min-w-0 rounded-md border border-transparent bg-transparent px-2 text-base outline-none hover:border-border focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/30"
-      />
-      <select
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        {boxes.map((b, n) => (
+          <BoxInput
+            key={n}
+            value={b.text}
+            label={t('editor.word.text')}
+            wordId={`${row.id}:${n}`}
+            timed={b.k !== undefined}
+            onCommit={(text) => editBox(n, text)}
+            onPaste={(e) => onPasteIn(e, tokens.slice(0, n).join('').length)}
+            onEnter={() => actions.stampWord(index, n)}
+            onStamp={() => actions.stamp(index)}
+          />
+        ))}
+        <BoxInput
+          value=""
+          label={t('editor.textPlaceholder')}
+          rowId={row.id}
+          placeholder={boxes.length ? '+' : row.time !== null ? t('editor.instrumental') : t('editor.textPlaceholder')}
+          onFocus={() => actions.select(index)}
+          onCommit={addText}
+          onPaste={(e) => onPasteIn(e, row.text.length)}
+          onEnter={() => actions.focusNext(index)}
+          onStamp={() => actions.stamp(index)}
+          className={boxes.length ? 'min-w-8 border-transparent bg-transparent text-muted-foreground hover:border-border' : 'min-w-40 flex-1'}
+        />
+      </div>
+      {showSinger && <select
         aria-label={t('lyrics.singerPart')}
         className="col-start-3 row-start-2 h-8 w-32 max-w-full min-w-0 rounded-md border bg-background px-1 text-xs"
         value={row.singer?.id || ''}
@@ -144,19 +229,16 @@ function LineRow({ row, index, active, selected, outOfOrder, actions, singers }:
         {![1, 2].every((slot) => singers.some((s) => s.kind === 'person' && s.slot === slot)) && [1, 2].filter((slot) => !singers.some((s) => s.kind === 'person' && s.slot === slot)).map((slot) =>
           <option key={`manual-${slot}`} value={`manual-${slot}`}>{t('lyrics.singer', { number: slot })}</option>)}
         {!singers.some((s) => s.kind === 'group') && <option value="manual-together">{t('lyrics.together')}</option>}
-      </select>
+      </select>}
       <div className={cn('col-start-4 row-start-1 flex items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100', selected && 'opacity-100')}>
-        {row.words?.length ? small(t('editor.word.toggle'), () => setWordsOpen((open) => !open), <AudioLines className={cn('size-4', wordsOpen && 'text-primary')} />) : null}
         {small(t('editor.stampNow'), () => actions.stamp(index), <Clock3 className="size-4" />, 'text-primary hover:text-primary')}
         {small(t('editor.playFromHere'), () => actions.playFrom(index), <Play className="size-4" />)}
         {small(t('editor.earlier'), () => actions.nudge(index, -0.1), <Minus className="size-4" />)}
         {small(t('editor.later'), () => actions.nudge(index, 0.1), <Plus className="size-4" />)}
+        {small(t('editor.insertAbove'), () => actions.insertAbove(index), <CornerUpRight className="size-4" />)}
         {small(t('editor.insertBelow'), () => actions.insertBelow(index), <CornerDownRight className="size-4" />)}
         {small(t('editor.deleteLine'), () => actions.remove(index), <Trash2 className="size-4" />, 'hover:text-destructive')}
       </div>
-      {wordsOpen && row.words?.length ? (
-        <WordEditor words={row.words} onChange={(words) => actions.setWords(index, words)} onRename={(k, text) => actions.renameWord(index, k, text)} now={actions.now} playAt={actions.playAt} />
-      ) : null}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Virtuoso } from 'react-virtuoso';
 import { admin, adminSongsQuery, errorText, formatBytes, type AdminSong, type SongFilter } from 'src/apis/admin';
+import CopyText from 'src/components/CopyText';
 import ConfirmDialog from 'src/components/LyricsEditor/ConfirmDialog';
 import { Button, IconButton } from 'src/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from 'src/components/ui/dropdown-menu';
@@ -19,7 +20,7 @@ type Pending = { kind: 'reprocess' | 'delete' | 'replaceLyrics'; song: AdminSong
 const COLUMNS = 'grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_4.5rem_9rem_2.5rem]';
 const hasLyrics = (s: AdminSong) => s.lyrics.synced || s.lyrics.plain;
 const FILTERS: Filter[] = ['all', 'notReady', 'noLyrics', 'noMelody', 'badTiming'];
-const EMPTY_COUNTS = { all: 0, notReady: 0, noLyrics: 0, noMelody: 0, badTiming: 0 };
+const EMPTY_COUNTS = { all: 0, notReady: 0, noLyrics: 0, noMelody: 0, badTiming: 0, ready: 0, attention: 0 };
 
 /** Search and filter the shared catalog, fetching another page as the list scrolls. */
 export default function AdminSongs() {
@@ -220,7 +221,9 @@ export default function AdminSongs() {
             itemContent={(_, s) => (
               <div className={cn('grid items-center gap-3 border-b px-4 py-2 text-sm', COLUMNS, busy.has(s.id) && 'opacity-60')}>
                 <span className="min-w-0">
-                  <span className={cn('block truncate', !s.name && 'text-muted-foreground italic')}>{s.name ?? t('admin.unknown')}</span>
+                  {s.name
+                    ? <CopyText value={s.name}>{s.name}</CopyText>
+                    : <span className="block truncate text-muted-foreground italic">{t('admin.unknown')}</span>}
                   <span className="block truncate text-xs text-muted-foreground">{s.artists.join(', ') || s.id}</span>
                 </span>
                 <span className={cn(!s.ready && 'text-amber-500')}>

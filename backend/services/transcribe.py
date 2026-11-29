@@ -1,40 +1,23 @@
 """
-Lyrics heard from the audio, for songs no provider has a verified sheet for.
-
-The vocal stem is transcribed with Whisper. The text is a machine's guess (singing is hard to
-recognise, and homophones are common in Chinese), but the timing is measured from the audio
-itself, so it is never for the wrong song or the wrong cut. Shown as approximate, below every
-verified source, and never used when a provider has the song.
+What Whisper hears in a vocal stem: the words it hears (a clock to align a provider's sheet to, never
+shown) and the language sung. It is never used to write lyrics: singing is hard to recognise, so a
+transcript was too poor to show.
 """
 import logging
 import os
 import threading
-from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Optional
-
-import opencc
 
 from config import USE_MODAL, WHISPER_MODEL
 
 log = logging.getLogger(__name__)
 
-# A transcript shorter than this is a few stray words, not a song.
-MIN_LINES = 8
 # Whisper invents text in silence; segments it itself doubts are dropped.
 MAX_NO_SPEECH = 0.6
 MIN_LOGPROB = -1.5
 
 _model = None
-_s2t = opencc.OpenCC("s2t").convert
-
-
-@dataclass
-class HeardLine:
-    start: float
-    end: float
-    text: str
-    words: list[tuple[float, float, str]]  # (start_s, end_s, text)
 
 
 _local_model_lock = threading.Lock()
@@ -96,30 +79,6 @@ def heard_words(path: str) -> Optional[tuple[list[tuple[float, float, str]], str
         for w in (seg.words or []) if w.word.strip()
     ]
     return (words, getattr(info, "language", "") or "") if words else None
-
-
-def transcribe_vocals(path: str) -> Optional[list[HeardLine]]:
-    """Timed lines heard in the vocal stem, or None when there is too little to call lyrics."""
-    if not os.path.exists(path):
-        return None
-    try:
-        segments, info = _transcribe(path)
-    except Exception as e:  # noqa: BLE001 - never block a track on a transcription failure
-        log.warning("Transcription failed for %s: %r", path, e)
-        return None
-
-    # Chinese comes back Simplified or Traditional at whim; the app shows Traditional.
-    convert = _s2t if getattr(info, "language", "") == "zh" else (lambda t: t)
-    lines: list[HeardLine] = []
-    for seg in segments:
-        text = convert(seg.text).strip()
-        if not text or seg.no_speech_prob > MAX_NO_SPEECH or seg.avg_logprob < MIN_LOGPROB:
-            continue
-        if lines and lines[-1].text == text:
-            continue  # the model looping on one phrase
-        words = [(round(w.start, 2), round(w.end, 2), convert(w.word)) for w in (seg.words or []) if w.word.strip()]
-        lines.append(HeardLine(round(seg.start, 2), round(seg.end, 2), text, words))
-    return lines if len(lines) >= MIN_LINES else None
 
 
 LANGUAGE_MODEL = "small"  # plenty to tell Korean from Japanese, and cheap next to the transcription model

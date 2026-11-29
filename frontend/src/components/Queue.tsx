@@ -28,7 +28,7 @@ export default function Queue({ hidden }: { hidden?: boolean }) {
   // While Spotify is followed it chooses every song: the room's own queue is not shown, only the song Spotify is on
   const following = useSettingStore((state) => state.followSpotify) && canFollowSpotify();
   const spotifyNow = useSpotifyFollowStore((state) => state.now);
-  const { addToQueue, insertToQueue, getRandomTracks, rmFromQueue, clearQueue, setQueue } = usePlayer();
+  const { addToQueue, insertToQueue, getRandomTracks, rmFromQueue, clearQueue, setQueue, setQueueIdx } = usePlayer();
   const roomId = useRoomStore((state) => state.roomId);
   const activeRoomId = useActiveRoomId();
   const tracks = useMemo(() => {
@@ -43,6 +43,14 @@ export default function Queue({ hidden }: { hidden?: boolean }) {
     onAddItem: (item: Message) => {
       if (item.data.action === 'arranged') {
         if (item.data.roomId === activeRoomId) setQueue(item.data.tracks);
+      } else if (item.data.action === 'trimmed') {
+        // the server dropped the oldest played songs: drop the same ones here and keep the same song current
+        if (item.data.roomId !== activeRoomId) return;
+        const count = Number(item.data.count) || 0;
+        if (count > 0 && count <= queueIdx) {
+          setQueue(queue.slice(count));
+          setQueueIdx(queueIdx - count);
+        }
       } else if (item.data.action === 'added') {
         addToQueue(item.data.track);
         requestAnimationFrame(() => {

@@ -2,9 +2,6 @@ import SwiftUI
 
 struct BrowseView: View {
   @Environment(AppModel.self) private var model
-  @Environment(RoomModel.self) private var room
-  @State private var readyTracks: [Track] = []
-  @State private var suggestionError: String?
   @State private var shelves: Load<[String: [Collection]]> = .idle
   @State private var charts: [ChartSource] = []
   @AppStorage("chartSource") private var chartSource = "kkbox"
@@ -13,33 +10,11 @@ struct BrowseView: View {
     ("chinese", tr("Chinese")), ("korean", tr("Korean")), ("english", tr("English")), ("japanese", tr("Japanese")),
   ]
 
-  var onSearch: () -> Void = {}
-  var onLibrary: () -> Void = {}
   @State private var language = "all"
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
-        hero.padding(.horizontal, 32)
-        if !readyTracks.isEmpty {
-          VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom) {
-              VStack(alignment: .leading, spacing: 3) {
-                Text("Ready to sing").font(.system(size: 18, weight: .semibold))
-                Text("Processed songs start instantly").font(.system(size: 12)).foregroundStyle(
-                  .secondary)
-              }
-              Spacer()
-              Button("See all →", action: onLibrary).buttonStyle(.plain).stableCursor(.link).foregroundStyle(
-                AppTheme.accent
-              ).font(.callout)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 16)], spacing: 0) {
-              ForEach(Array(readyTracks.prefix(8))) { TrackRow(track: $0) }
-            }
-          }
-          .padding(.horizontal, 32)
-        }
         if !charts.isEmpty {
           VStack(alignment: .leading, spacing: 12) {
             Text("Charts").font(.system(size: 22, weight: .bold))
@@ -62,9 +37,6 @@ struct BrowseView: View {
             ForEach(Self.sections, id: \.keyword) { languageChip($0.title, value: $0.keyword) }
           }
           .padding(.horizontal, 32)
-        }
-        if let suggestionError {
-          Text(suggestionError).font(.caption).foregroundStyle(.red).padding(.horizontal, 32)
         }
 
         switch shelves {
@@ -117,70 +89,16 @@ struct BrowseView: View {
     .buttonStyle(.plain).stableCursor(.link).accessibilityAddTraits(selected ? .isSelected : [])
   }
 
-  private var hero: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(greeting).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.8))
-      Text("Ready to sing?").font(.system(size: 48, weight: .heavy)).tracking(-1.5)
-      Text(
-        "Pick a song, drop it in the queue, and the lyrics follow along. Invite friends from the queue panel."
-      )
-      .font(.system(size: 13)).foregroundStyle(.white.opacity(0.8)).lineSpacing(3)
-      .frame(maxWidth: 448, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 8) {
-        Button {
-          surprise()
-        } label: {
-          Label("Surprise me", lucide: "shuffle")
-        }
-        .buttonStyle(WebButtonStyle(background: .white, foreground: .black))
-        Button(action: onSearch) { Label("Search songs", lucide: "search") }
-          .buttonStyle(WebButtonStyle(background: .white.opacity(0.15), foreground: .white))
-      }
-      .controlSize(.large).padding(.top, 12)
-    }
-    .padding(40).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      LinearGradient(
-        colors: [
-          Color(red: 1, green: 0.416, blue: 0.659), Color(red: 0.722, green: 0.114, blue: 0.345),
-        ], startPoint: .topLeading, endPoint: .bottomTrailing)
-    )
-    .overlay(alignment: .bottomTrailing) {
-      LucideIcon("mic-vocal", size: 200).rotationEffect(.degrees(-12))
-        .foregroundStyle(.white.opacity(0.1)).offset(x: -30, y: 30).allowsHitTesting(false)
-    }
-    .clipShape(RoundedRectangle(cornerRadius: 24))
-    .shadow(color: .black.opacity(0.08), radius: 12, y: 6)
-  }
-
-  private var greeting: String {
-    let hour = Calendar.current.component(.hour, from: Date())
-    if hour < 5 { return tr("Still up?") }
-    if hour < 12 { return tr("Good morning") }
-    if hour < 18 { return tr("Good afternoon") }
-    return tr("Good evening")
-  }
-
-  private func surprise() {
-    if let track = readyTracks.randomElement() {
-      room.addToQueue(track)
-    } else {
-      suggestionError = tr("No ready songs yet. Search for a song to get started.")
-    }
-  }
-
   private func load() async {
     guard let client = model.client else {
       shelves = .failed("The server address is not valid.")
       return
     }
     shelves.startLoading()
-    async let ready = try? client.library()
     async let chartList = try? client.charts()
     do { shelves = .loaded(try await client.topCategories(Self.sections.map(\.keyword))) } catch {
       shelves = .failed(error.localizedDescription)
     }
     charts = await chartList ?? []
-    readyTracks = (await ready ?? []).sorted { ($0.timeAdded ?? 0) > ($1.timeAdded ?? 0) }
   }
 }

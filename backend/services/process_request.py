@@ -16,7 +16,7 @@ from managers.websocket import WebSocketManager
 from services.downloader import download_audio
 from services import admin, audio_check, candidates, library, lyrics_align
 from services.library import save_track
-from services.lyrics_sources import Recording, add_heard_lyrics, add_word_timing, artist_aliases, discard_lyrics, find_lyrics, find_plain_lyrics, lyrics_summary, parse_lrc, _norm, read_meta, save_plain, save_result, sheet_is_wrong_language, sheet_script_mismatch, verify_against_audio, video_duration_s, write_meta
+from services.lyrics_sources import Recording, add_word_timing, artist_aliases, discard_lyrics, find_lyrics, find_lyrics_checked, find_plain_lyrics, lyrics_summary, parse_lrc, _norm, read_meta, save_plain, save_result, sheet_is_wrong_language, sheet_script_mismatch, verify_against_audio, video_duration_s, write_meta
 from services.pitcher import extract_melody
 from services import modal_separate
 from services.voice_remover import separate_vocals
@@ -105,6 +105,34 @@ def _identify(track: Track) -> _Identity:
 # Providers are free services that go down, rate-limit and get songs added late, so a song nobody
 # had a minute ago is worth asking for again: after 10 minutes, an hour, then 6 hours.
 LYRICS_RETRY_DELAYS_S = (600, 3600, 6 * 3600)
+# When providers errored instead of answering "no such song", the song probably exists: ask again soon,
+# and keep the transcript back until these are spent (a transcript of a Mandarin song is often wrong).
+OUTAGE_RETRY_DELAYS_S = (120, 600)
+
+
+def _schedule_outage_retry(track_id: str, attempt: int) -> bool:
+    """Ask again soon after an outage. False when those retries are spent."""
+    if attempt >= len(OUTAGE_RETRY_DELAYS_S):
+        return False
+    try:
+        celery.send_task("retry_lyrics", args=[track_id, attempt], countdown=OUTAGE_RETRY_DELAYS_S[attempt])
+    except Exception as e:
+        print(f"Could not schedule a lyrics retry for {track_id}: {e!r}")
+    return True
+
+
+def _hold_for_outage(track_id: str, down: list[str], attempt: int) -> bool:
+    """
+    Note that lyrics are pending because providers were down, and schedule the next ask. False (nothing
+    held) when the retries are spent: the transcript may then be made.
+    """
+    if not _schedule_outage_retry(track_id, attempt):
+        return False
+    meta = read_meta(track_id)
+    meta["lyrics_pending"] = down
+    write_meta(track_id, meta)
+    print(f"Lyrics for {track_id}: {', '.join(down)} could not be asked; holding the transcript and asking again")
+    return True
 
 
 def _schedule_lyrics_retry(track_id: str, attempt: int) -> None:
@@ -121,7 +149,8 @@ def _find_lyrics(track: Track, who: _Identity, korean: Optional[bool] = None, sk
     album_name = track.album.get("name") if track.album else None
     try:
         names = artist_aliases(who.title, [a.name for a in track.artists], who.duration_s, who.recording)
-        result = find_lyrics(who.title, names, album_name, who.duration_s, who.recording, korean, skip_ytmusic)
+        result, down = find_lyrics_checked(who.title, names, album_name, who.duration_s, who.recording, korean, skip_ytmusic,
+                                          finder=find_lyrics)
         if result:
             save_result(track.id, result)
             print(f"Lyrics for {track.id}: {result.source} ({result.confidence})")
@@ -133,7 +162,9 @@ def _find_lyrics(track: Track, who: _Identity, korean: Optional[bool] = None, sk
             if plain:
                 save_plain(track.id, plain)
             print(f"No timed lyrics found for {track.id}" + (" (kept the words only)" if plain else ""))
-            _schedule_lyrics_retry(track.id, 0)
+            # The words alone are better than a transcript, so only a song with nothing is held for an outage.
+            if plain or not down or not _hold_for_outage(track.id, down, 0):
+                _schedule_lyrics_retry(track.id, 0)
     except Exception as e:
         # Missing lyrics shouldn't stop the track from being playable.
         print(f"Lyrics download failed for {track.id}: {e!r}")
@@ -163,14 +194,6 @@ def _listen_and_verify(track: Track, who: _Identity) -> None:
             _find_lyrics(track, who, skip_ytmusic=True)
     except Exception as e:
         print(f"Script check failed for {track.id}: {e!r}")
-    # Nothing verified has these lyrics: listen to the vocals instead of showing nothing (or another song's).
-    try:
-        heard = add_heard_lyrics(track.id, vocal, who.video_id)
-        if heard:
-            print(f"Transcribed {heard} lines for {track.id}")
-    except Exception as e:
-        print(f"Transcription failed for {track.id}: {e!r}")
-
     # Only the words exist: place them on the singing so the song can be sung along to.
     try:
         timed = lyrics_align.time_plain_words(track.id)
@@ -289,7 +312,7 @@ def _process_track(track: Track):
     def get_lyrics():
         with pipeline.stage("lyrics"):
             _find_lyrics(track, who)
-            if not r2.local("lyrics", track.id).exists():
+            if not r2.local("lyrics", track.id).exists() and not read_meta(track.id).get("lyrics_pending"):
                 modal_separate.warm("Transcriber")  # no timed lyrics: the vocals will be transcribed
 
     def get_audio():
@@ -441,10 +464,22 @@ def retry_lyrics(track_id: str, attempt: int = 0) -> dict:
     who = _identify(saved)
     names = artist_aliases(who.title, [a.name for a in saved.artists], who.duration_s, who.recording)
     album_name = saved.album.get("name") if saved.album else None
-    result = find_lyrics(who.title, names, album_name, who.duration_s, who.recording)
+    result, down = find_lyrics_checked(who.title, names, album_name, who.duration_s, who.recording, finder=find_lyrics)
     if not result:
+        pending = bool(meta.get("lyrics_pending"))
+        if down and not timed and not meta.get("plain") and _hold_for_outage(track_id, down, attempt + 1 if pending else 0):
+            return {"found": False, "pending": down}
         print(f"Lyrics retry {attempt + 1} for {track_id}: still none")
-        _schedule_lyrics_retry(track_id, attempt + 1)
+        if pending:
+            # The outage retries are spent (or every provider answered): the transcript may be made now.
+            meta.pop("lyrics_pending", None)
+            write_meta(track_id, meta)
+            if r2.local("vocal", track_id).exists():
+                _listen_and_verify(saved, who)
+                r2.upload_track(track_id)
+            _schedule_lyrics_retry(track_id, 0)
+        else:
+            _schedule_lyrics_retry(track_id, attempt + 1)
         return {"found": False}
     discard_lyrics(track_id)  # the transcript or words it replaces
     save_result(track_id, result)

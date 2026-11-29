@@ -356,6 +356,12 @@ async def store_current_idx(
     host: dict | None = Depends(optional_host),
 ):
     redis_interface.set_current_idx(room_id, data.index)
+    # Songs played long ago are dropped so the queue (and every request that reads it) stays small. Clients drop
+    # the same number from their copy and shift their index.
+    dropped = await asyncio.to_thread(redis_interface.trim_played, room_id)
+    if dropped:
+        data.index -= dropped
+        await _to_room(room_id, {"type": "queue", "data": {"action": "trimmed", "room_id": room_id, "count": dropped}})
     queue = redis_interface.get_queue(room_id)
     upcoming = queue[data.index + 1:]
     if 0 <= data.index < len(queue):

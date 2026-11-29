@@ -13,9 +13,39 @@ struct AppNavigation {
   private var lyricsReturnTo = Location()
   var lyricsOpen: Bool { location.section == .lyrics && location.path.isEmpty }
 
+  /// Earlier and later screens reached by switching sections, for the Back and Forward buttons.
+  private var sectionBack: [Location] = []
+  private var sectionForward: [Location] = []
+
+  var canGoBack: Bool { !location.path.isEmpty || !sectionBack.isEmpty }
+  var canGoForward: Bool { !location.forwardPath.isEmpty || !sectionForward.isEmpty }
+
   mutating func navigate(_ destination: AppSection) {
     if destination == .lyrics, !lyricsOpen { lyricsReturnTo = location }
+    if destination != location.section || !location.path.isEmpty {
+      // Lyrics is temporary: leaving it should lead back to where it was opened from.
+      if destination != .lyrics { sectionBack.append(lyricsOpen ? lyricsReturnTo : location) }
+      sectionForward = []
+    }
     location = Location(section: destination)
+  }
+
+  mutating func goBack() {
+    if let last = location.path.popLast() {
+      location.forwardPath.append(last)
+    } else if let previous = sectionBack.popLast() {
+      sectionForward.append(location)
+      location = previous
+    }
+  }
+
+  mutating func goForward() {
+    if let next = location.forwardPath.popLast() {
+      location.path.append(next)
+    } else if let next = sectionForward.popLast() {
+      sectionBack.append(location)
+      location = next
+    }
   }
 
   mutating func toggleLyrics() {
@@ -58,7 +88,7 @@ struct RootView: View {
             ZStack {
               if visited.contains(.browse) {
                 kept(.browse) {
-                  BrowseView(onSearch: { navigate(.search) }, onLibrary: { navigate(.library) })
+                  BrowseView()
                 }
               }
               if visited.contains(.search) { kept(.search) { SearchView(query: $searchText) } }
@@ -186,18 +216,18 @@ struct RootView: View {
     HStack(spacing: 4) {
       WindowControls().frame(width: 64, height: 48).padding(.trailing, 8)
       Button {
-        if let last = navigation.location.path.popLast() { navigation.location.forwardPath.append(last) }
+        navigation.goBack()
       } label: {
         LucideIcon("chevron-left")
       }
-      .buttonStyle(WebIconButtonStyle()).disabled(navigation.location.path.isEmpty).help("Back").accessibilityLabel(
+      .buttonStyle(WebIconButtonStyle()).disabled(!navigation.canGoBack).help("Back").accessibilityLabel(
         "Back")
       Button {
-        if let next = navigation.location.forwardPath.popLast() { navigation.location.path.append(next) }
+        navigation.goForward()
       } label: {
         LucideIcon("chevron-right")
       }
-      .buttonStyle(WebIconButtonStyle()).disabled(navigation.location.forwardPath.isEmpty).help("Forward")
+      .buttonStyle(WebIconButtonStyle()).disabled(!navigation.canGoForward).help("Forward")
       .accessibilityLabel("Forward")
       Button {
         navigate(.library)
@@ -238,11 +268,18 @@ struct RootView: View {
       .padding(.horizontal, 8)
       Spacer(minLength: 0)
       UpdateIndicator()
-      if !room.participants.isEmpty {
+      Button {
+        openWindow(id: "tv")
+      } label: {
+        LucideIcon("tv")
+      }
+      .buttonStyle(WebIconButtonStyle()).help("Open TV Display").accessibilityLabel("Open TV Display")
+      let others = room.participants.filter { $0.id != room.userId }
+      if !others.isEmpty {
         HStack(spacing: -5) {
-          ForEach(Array(room.participants.prefix(4))) { person in
+          ForEach(Array(others.prefix(4))) { person in
             Button {
-              activeSheet = person.id == room.userId ? .join : .invite
+              activeSheet = .invite
             } label: {
               UserAvatar(avatar: person.avatar, name: person.name)
                 .overlay { Circle().stroke(AppTheme.card, lineWidth: 2) }
@@ -251,16 +288,14 @@ struct RootView: View {
         }
         .padding(.trailing, 6)
       }
-      AppMenu {
+      AppMenu(
+        label: "Account",
+        profile: (room.avatar, room.name.isEmpty ? "?" : room.name)
+      ) {
+        AppMenuItem(title: "Your account", icon: "user-round") { activeSheet = .join }
         AppMenuItem(title: room.isInJam ? "Room" : "Invite Friends", icon: "user-plus") {
           activeSheet = .invite
         }
-        if model.auth.isEnabled {
-          AppMenuItem(
-            title: model.auth.session == nil ? "Sign In" : "Account", icon: "user-round"
-          ) { model.auth.openAccount() }
-        }
-        AppMenuItem(title: "Open TV Display", icon: "tv") { openWindow(id: "tv") }
         AppMenuItem(title: "Settings…", icon: "settings") { navigate(.settings) }
         if room.isInJam {
           AppMenuDivider()

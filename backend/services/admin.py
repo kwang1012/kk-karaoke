@@ -52,6 +52,10 @@ _SONG_SUMMARY = """WITH summary AS (
 ) """
 _SONG_FILTERS = {"all": "1", "notReady": "ready=0", "noLyrics": "synced=0 AND plain=0",
                  "noMelody": "ready=1 AND melody=0",
+                 # The lyrics page lists playable songs; `attention` is its "worth a look" filter (guessed, transcribed,
+                 # missing or untimed lyrics that nobody has edited), the same rule as `needsAttention` in the editor.
+                 "ready": "ready=1",
+                 "attention": "ready=1 AND ((synced=0 AND plain=0) OR (edited=0 AND (synced=0 OR confidence IN ('approximate','unsynced'))))",
                  # Lyrics the vocal stem disagreed with: shifted to fit, no fit at all (likely the wrong song's
                  # lyrics), or too uncertain to trust.
                  "badTiming": "synced=1 AND (check_status IN ('corrected','mismatch') OR confidence='approximate' OR audit='flagged')"}
@@ -81,13 +85,16 @@ def song_page(limit=50, cursor=None, q="", filter="all"):
         (_SONG_SUMMARY + """SELECT COUNT(*) AS all_count,
             COALESCE(SUM(ready=0),0) AS not_ready, COALESCE(SUM(synced=0 AND plain=0),0) AS no_lyrics,
             COALESCE(SUM(ready=1 AND melody=0),0) AS no_melody,
-            COALESCE(SUM(synced=1 AND (check_status IN ('corrected','mismatch') OR confidence='approximate' OR audit='flagged')),0) AS bad_timing FROM searched""", [q, q]),
+            COALESCE(SUM(synced=1 AND (check_status IN ('corrected','mismatch') OR confidence='approximate' OR audit='flagged')),0) AS bad_timing,
+            COALESCE(SUM(ready=1),0) AS ready_count,
+            COALESCE(SUM(""" + _SONG_FILTERS["attention"] + """),0) AS attention FROM searched""", [q, q]),
         (_SONG_SUMMARY + f"SELECT * FROM searched WHERE {_SONG_FILTERS[filter]}{seek} ORDER BY updated DESC,id DESC LIMIT ?",
          params + [limit + 1]),
     ])
     count = results[0]["results"][0]
     counts = {"all": count["all_count"], "notReady": count["not_ready"],
-              "noLyrics": count["no_lyrics"], "noMelody": count["no_melody"], "badTiming": count["bad_timing"]}
+              "noLyrics": count["no_lyrics"], "noMelody": count["no_melody"], "badTiming": count["bad_timing"],
+              "ready": count["ready_count"], "attention": count["attention"]}
     page = results[1]["results"]
     next_cursor = None
     if len(page) > limit:

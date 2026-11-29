@@ -2,7 +2,7 @@ import { usePageTitle } from 'src/hooks/documentTitle';
 import { authEnabled, signOut, useAuthStore } from 'src/lib/auth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, ChevronLeft, ListMusic, LogOut, Mic, Minus, Music, Pause, Play, Plus, RotateCcw, Search, SkipBack, SkipForward, Video, Volume2, X } from 'lucide-react';
 import placeholder from 'src/assets/placeholder.png';
 import AppScrollbar from 'src/components/Scrollbar';
@@ -42,6 +42,15 @@ import { publicUrl } from 'src/utils/publicUrl';
 import { api } from 'src/utils/api';
 
 type Tab = 'now' | 'queue' | 'add' | 'settings';
+
+const TABS: Tab[] = ['now', 'queue', 'add', 'settings'];
+
+/**
+ * Where the remote is lives in the URL (`?tab=add&q=…`) and in the history entry's state (an opened playlist), so
+ * a reload, or a phone browser bringing a discarded tab back, lands on the page that was open, and Back closes
+ * a playlist the way it would in an app.
+ */
+type RemoteState = { playlist?: Collection; spotify?: boolean };
 
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -713,13 +722,32 @@ function AddSongs() {
     return queued;
   }, [rememberOrder, insertSongToQueue]);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [input, setInput] = useState('');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const [input, setInput] = useState(() => params.get('q') ?? '');
+  // keep the search in the URL (replacing, so typing does not fill the history)
+  useEffect(() => {
+    if ((params.get('q') ?? '') === input) return;
+    setParams((prev) => {
+      const out = new URLSearchParams(prev);
+      if (input) out.set('q', input);
+      else out.delete('q');
+      return out;
+    }, { replace: true, state: location.state });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input]);
   const query = useDebounce(input.trim(), 350);
   const [results, setResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
   // with nothing typed: earlier searches, earlier orders and the playlists (and one of those, opened)
-  const [playlist, setPlaylist] = useState<Collection | null>(null);
-  const [fromSpotify, setFromSpotify] = useState(false);
+  const opened = (location.state as RemoteState | null) ?? {};
+  const playlist = opened.playlist ?? null;
+  const fromSpotify = !!opened.spotify;
+  // opening pushes a history entry, so Back (and the swipe) closes it
+  const openPlaylist = (c: Collection, spotify: boolean) => navigate(location, { state: { playlist: c, spotify } satisfies RemoteState });
+  // a restored tab may have nothing behind it to go back to
+  const closePlaylist = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate(location, { replace: true, state: null }));
 
   useEffect(() => {
     if (!query) {
@@ -763,7 +791,7 @@ function AddSongs() {
             enterKeyHint="search"
             autoCapitalize="none"
             autoCorrect="off"
-            onChange={(e) => { setInput(e.target.value); setPlaylist(null); }}
+            onChange={(e) => { setInput(e.target.value); }}
             aria-label={t('remote.add')}
           />
           {input && (
@@ -792,12 +820,12 @@ function AddSongs() {
               </div>
             )
           ) : playlist ? (
-            <PlaylistTracks collection={playlist} spotify={fromSpotify} onBack={() => setPlaylist(null)} onAdd={onAdd} onInsert={onInsert} />
+            <PlaylistTracks collection={playlist} spotify={fromSpotify} onBack={closePlaylist} onAdd={onAdd} onInsert={onInsert} />
           ) : (
             <>
               <RecentSearches onPick={setInput} />
               <OrderHistory onAdd={onAdd} onInsert={onInsert} />
-              <Playlists onOpen={(c) => { setFromSpotify(false); setPlaylist(c); }} onOpenSpotify={(c) => { setFromSpotify(true); setPlaylist(c); }} />
+              <Playlists onOpen={(c) => openPlaylist(c, false)} onOpenSpotify={(c) => openPlaylist(c, true)} />
             </>
           )}
         </div>
@@ -974,7 +1002,17 @@ export default function RemoteView() {
     return () => clearTimeout(timer);
   }, [connected]);
   const queueLength = usePlayerStore((state) => state.queue.slice(state.queueIdx + 1).filter((track) => !track.recommended).length);
-  const [tab, setTab] = useState<Tab>('now');
+  const [params, setParams] = useSearchParams();
+  const tabParam = params.get('tab') as Tab | null;
+  const tab: Tab = tabParam && TABS.includes(tabParam) ? tabParam : 'now';
+  // each tab keeps its own page (a search, an opened playlist) while another is showing, like tabs in an app
+  const setTab = useCallback((next: Tab) => {
+    setParams((prev) => {
+      const out = new URLSearchParams(prev);
+      out.set('tab', next);
+      return out;
+    }, { replace: true, state: window.history.state?.usr });
+  }, [setParams]);
   const [profileOpen, setProfileOpen] = useState(false);
   const avatar = useRoomStore((state) => state.avatar);
 

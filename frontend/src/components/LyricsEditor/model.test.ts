@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   activeIndex, formatLrc, formatTime, insertAfter, mapText, nudge, parseLrc, parseTime, problems, removeAt,
-  sameRows, setText, setTime, shiftAll, sortRows, splitPlain, newRow, editWord, nudgeWord, wordsOutOfOrder, setWords, renameWord, renameWordInRow,
+  sameRows, setText, splitWords, tapWord, nextWord, prevWord, firstWordFrom, setTime, shiftAll, sortRows, splitPlain, newRow, editWord, nudgeWord, wordsOutOfOrder, setWords, renameWord, renameWordInRow, pasteLines,
 } from './model.ts';
 
 const plain = (rows: { time: number | null; text: string }[]) => rows.map(({ time, text }) => ({ time, text }));
@@ -259,4 +259,70 @@ test('changing the whole line still forgets its words, which is why a single wor
 test('if the line text has drifted from its words, only the word is replaced in it', () => {
   const rows = [row('Hello,   wrold   again!', hello)];
   assert.equal(renameWordInRow(rows, 0, 1, 'world')[0].text, 'Hello,   world   again!');
+});
+
+test('a line is tapped in a character at a time for Chinese and a word at a time for the rest', () => {
+  assert.deepEqual(splitWords('什麼把我給灌醉'), [...'什麼把我給灌醉']);
+  assert.deepEqual(splitWords('愛你，真的'), ['愛', '你，', '真', '的']);
+  assert.deepEqual(splitWords("Don't stop, believing"), ["Don't ", 'stop, ', 'believing']);
+  assert.deepEqual(splitWords('Hello 世界'), ['Hello ', '世', '界']);
+  assert.deepEqual(splitWords('  (Hey) you '), ['(Hey) ', 'you']);
+  assert.deepEqual(splitWords(''), []);
+  assert.equal(splitWords('Hello, 你好 world').join('').trim(), 'Hello, 你好 world');
+});
+
+test('tapping words in times the line and each word ends where the next begins', () => {
+  let rows = [newRow('one two three'), newRow('four five')];
+  rows = tapWord(rows, 0, 0, 10);
+  assert.equal(rows[0].time, 10);
+  rows = tapWord(rows, 0, 1, 10.5);
+  rows = tapWord(rows, 0, 2, 11);
+  assert.deepEqual(rows[0].words!.map((w) => [w.text, w.start, w.end]), [['one ', 10, 10.5], ['two ', 10.5, 11], ['three', 11, 11.3]]);
+  rows = tapWord(rows, 1, 0, 12);
+  assert.equal(rows[0].words![2].end, 12); // the last word of the line before ends at the next tap
+  assert.equal(rows[0].end, 12);
+  assert.equal(rows[1].time, 12);
+});
+
+test('the last word of a line is not held through a long break', () => {
+  let rows = [newRow('a b'), newRow('c')];
+  rows = tapWord(tapWord(rows, 0, 0, 1), 0, 1, 2);
+  rows = tapWord(rows, 1, 0, 60);
+  assert.equal(rows[0].words![1].end, 3.5);
+});
+
+test('tapping a word again replaces what came after it', () => {
+  let rows = [newRow('a b c')];
+  rows = tapWord(tapWord(tapWord(rows, 0, 0, 1), 0, 1, 2), 0, 2, 3);
+  rows = tapWord(rows, 0, 1, 2.5);
+  assert.deepEqual(rows[0].words!.map((w) => w.start), [1, 2.5, 2.8]);
+  assert.equal(rows[0].words![0].end, 2.5);
+  assert.equal(rows[0].time, 1); // only the first word moves the line
+});
+
+test('the next and previous word skip lines with nothing to sing', () => {
+  const rows = [newRow('ab cd'), newRow(''), newRow('ef')];
+  assert.deepEqual(firstWordFrom(rows, 1), { i: 2, k: 0 });
+  assert.deepEqual(nextWord(rows, 0, 0), { i: 0, k: 1 });
+  assert.deepEqual(nextWord(rows, 0, 1), { i: 2, k: 0 });
+  assert.equal(nextWord(rows, 2, 0), null);
+  assert.deepEqual(prevWord(rows, 2, 0), { i: 0, k: 1 });
+  assert.equal(prevWord(rows, 0, 0), null);
+});
+
+test('pasting several lines splits them over new rows around the caret', () => {
+  const rows = [newRow('hello world'), newRow('next')];
+  const out = pasteLines(rows, 0, 5, 6, 'A\nB\nC');
+  assert.ok(out);
+  assert.deepEqual(plain(out.rows), [
+    { time: null, text: 'helloA' }, { time: null, text: 'B' }, { time: null, text: 'Cworld' }, { time: null, text: 'next' },
+  ]);
+  assert.equal(out.focus, out.rows[2].id);
+});
+
+test('pasted time tags are kept, and a single line is left to the browser', () => {
+  const out = pasteLines([newRow('')], 0, 0, 0, '[00:01.00]one\n[00:02.00]two');
+  assert.ok(out);
+  assert.deepEqual(plain(out.rows), [{ time: 1, text: 'one' }, { time: 2, text: 'two' }]);
+  assert.equal(pasteLines([newRow('x')], 0, 0, 0, 'just one line\n'), null);
 });

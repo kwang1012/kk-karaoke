@@ -157,6 +157,8 @@ struct JoinRoomView: View {
   @State private var avatar = ""
   @State private var code = ""
   @State private var joining = false
+  /// Opened again by someone who already has a name, to edit it, rather than the first welcome.
+  @State private var returning = false
   var onClose: () -> Void
   var onLogin: () -> Void
 
@@ -170,9 +172,9 @@ struct JoinRoomView: View {
       .padding(.bottom, -22)
       VStack(spacing: 8) {
         Image("AppLogo").resizable().frame(width: 80, height: 80)
-        Text("Welcome to KKaraoke").font(.system(size: 28, weight: .bold)).tracking(-0.5)
-        Text("Synced lyrics, vocal removal, and friends on the mic.").font(.system(size: 13))
-          .foregroundStyle(.secondary)
+        Text(returning ? "Your account" : "Welcome to KKaraoke").font(.system(size: 28, weight: .bold)).tracking(-0.5)
+        Text(returning ? "Your name and avatar. Add a room code to join a room." : "Synced lyrics, vocal removal, and friends on the mic.")
+          .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
       }.frame(maxWidth: .infinity)
       VStack(alignment: .leading, spacing: 8) {
         Text("Nickname").font(.callout.weight(.medium))
@@ -217,15 +219,22 @@ struct JoinRoomView: View {
         HStack {
           Spacer()
           if joining { ProgressView().controlSize(.mini) }
-          Text("Start singing")
+          Text(returning ? (code.isEmpty ? "Save" : "Join room") : "Start singing")
           Spacer()
         }
       }
       .buttonStyle(WebButtonStyle(height: 44)).disabled(
         nickname.trimmingCharacters(in: .whitespaces).isEmpty || avatar.isEmpty || joining)
       if app.auth.isEnabled {
-        Button("Have an account? Sign in", action: onLogin).buttonStyle(.plain).stableCursor(.link).font(.callout)
-          .foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        if let session = app.auth.session, app.auth.accessToken != nil {
+          HStack(spacing: 6) {
+            Text("Signed in as \(session.user.email ?? "host")").font(.callout).foregroundStyle(.secondary)
+            Button("Sign out") { app.auth.signOut() }.buttonStyle(.plain).stableCursor(.link).font(.callout)
+          }.frame(maxWidth: .infinity)
+        } else {
+          Button("Have an account? Sign in", action: onLogin).buttonStyle(.plain).stableCursor(.link).font(.callout)
+            .foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        }
       }
     }
     .padding(32).frame(width: 448).background(AppTheme.card).preferredColorScheme(.dark).tint(
@@ -234,6 +243,7 @@ struct JoinRoomView: View {
     .onAppear {
       nickname = room.name
       avatar = room.avatar
+      returning = !room.name.isEmpty
     }
   }
 

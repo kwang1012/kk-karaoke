@@ -266,6 +266,9 @@ struct StageBadge: View {
     switch status {
     case "submitted": tr("Waiting")
     case "downloading": tr("Downloading")
+    case "downloading_audio": tr("Downloading audio")
+    case "downloading_lyrics": tr("Finding lyrics")
+    case "finishing": tr("Finishing up")
     case "separating", "processing": tr("Removing vocals")
     case "transcribing": tr("Finding lyrics")
     case "failed", "error": tr("Failed")

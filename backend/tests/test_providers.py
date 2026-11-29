@@ -215,67 +215,7 @@ def test_netease_fetches_at_most_a_few_candidates(net):
     assert len(net["lyric_calls"]) == pv.MAX_NETEASE_FETCHES
 
 
-# --- lyrics heard from the audio -----------------------------------------------------
-
-def seg(text, start, no_speech=0.1, logprob=-0.4, words=None):
-    return SimpleNamespace(text=text, start=start, end=start + 2, no_speech_prob=no_speech, avg_logprob=logprob,
-                           words=[SimpleNamespace(start=start + i * 0.5, end=start + i * 0.5 + 0.4, word=w)
-                                  for i, w in enumerate(words or [])])
-
-
-@pytest.fixture
-def whisper(tmp_path, monkeypatch):
-    stem = tmp_path / "stem.mp3"
-    stem.write_bytes(b"x")
-
-    def install(segments, language="zh"):
-        model = SimpleNamespace(transcribe=lambda path, **kw: (iter(segments), SimpleNamespace(language=language)))
-        monkeypatch.setattr(transcribe, "_load_model", lambda: model)
-        return str(stem)
-    return install
-
-
-def many(n=10, **kw):
-    return [seg(f"我爱你{i}", 10 + i * 4, words=["我", "爱", "你"], **kw) for i in range(n)]
-
-
-def test_a_transcript_becomes_timed_lines_in_traditional_chinese(whisper):
-    lines = transcribe.transcribe_vocals(whisper(many()))
-    assert len(lines) == 10 and lines[0].text == "我愛你0" and lines[0].start == 10
-    assert [w[2] for w in lines[0].words] == ["我", "愛", "你"]
-
-
-def test_other_languages_are_left_alone(whisper):
-    lines = transcribe.transcribe_vocals(whisper([seg(f"line {i}", i * 4) for i in range(10)], language="en"))
-    assert lines[0].text == "line 0"
-
-
-def test_segments_the_model_doubts_are_dropped(whisper):
-    segs = many() + [seg("幻覺", 100, no_speech=0.9), seg("亂猜", 104, logprob=-3.0)]
-    assert [l.text for l in transcribe.transcribe_vocals(whisper(segs))][-1] == "我愛你9"
-
-
-def test_a_looping_phrase_is_kept_once(whisper):
-    segs = many() + [seg("我爱你9", 200), seg("我爱你9", 204)]
-    assert len(transcribe.transcribe_vocals(whisper(segs))) == 10
-
-
-def test_a_few_stray_words_are_not_lyrics(whisper):
-    assert transcribe.transcribe_vocals(whisper(many(3))) is None
-
-
-def test_a_missing_stem_or_a_failing_model_is_none(whisper, monkeypatch, tmp_path):
-    assert transcribe.transcribe_vocals(str(tmp_path / "nope.mp3")) is None
-
-    stem = whisper(many())  # installs a working model, which the next line replaces
-
-    def boom():
-        raise RuntimeError("no model")
-    monkeypatch.setattr(transcribe, "_load_model", boom)
-    assert transcribe.transcribe_vocals(stem) is None
-
-
-# --- saving a transcript -------------------------------------------------------------
+# --- saved lyrics -------------------------------------------------------------------
 
 @pytest.fixture
 def lyrics_dir(tmp_path, monkeypatch):
@@ -283,25 +223,8 @@ def lyrics_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_heard_lyrics_are_saved_as_approximate_with_word_timing(whisper, lyrics_dir):
-    stem = whisper(many())
-    assert ls.add_heard_lyrics("t", stem, "vid") == 10
-    meta = ls.read_meta("t")
-    assert (meta["source"], meta["confidence"], meta["video_id"]) == ("whisper", "approximate", "vid")
-    assert meta["word_source"] == "whisper" and len(meta["words"][ls._cs(10)]) == 3
-    assert "[00:10.00]我愛你0" in (lyrics_dir / "t.lrc").read_text()
-
-
-def test_existing_lyrics_are_never_replaced_by_a_transcript(whisper, lyrics_dir):
-    ls.save_result("t", ls.LyricsResult("[00:01.00]real", "ytmusic", "synced", "vid"))
-    assert ls.add_heard_lyrics("t", whisper(many()), "vid") == 0
-    assert "real" in (lyrics_dir / "t.lrc").read_text()
-    ls.save_plain("p", ls.PlainLyrics("words", "lrclib", "vid"))
-    assert ls.add_heard_lyrics("p", whisper(many()), "vid") == 0
-
-
-def test_a_transcript_is_not_upgraded_by_checking_it_against_its_own_audio(whisper, lyrics_dir, monkeypatch):
-    ls.add_heard_lyrics("t", whisper(many()), "vid")
+def test_lyrics_once_transcribed_by_whisper_are_not_upgraded_by_checking_them_against_their_own_audio(lyrics_dir, monkeypatch):
+    ls.save_result("t", ls.LyricsResult("[00:10.00]我愛你0", "whisper", "approximate", "vid"))
     called = []
     monkeypatch.setattr(ls.audio_check, "check_file", lambda *a: called.append(1))
     assert ls.verify_against_audio("t", "stem.mp3") is None and not called

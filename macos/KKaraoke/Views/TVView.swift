@@ -46,19 +46,20 @@ struct TVView: View {
         .ignoresSafeArea()
         if let track = player.track {
           VStack(spacing: 0) {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: unit * 3) {
               VStack(alignment: .leading, spacing: 4) {
                 Text(track.name).font(.system(size: unit * 2.6, weight: .bold)).lineLimit(1)
                 Text(track.artistText).font(.system(size: unit * 1.6)).opacity(0.7).lineLimit(1)
+                // who ordered it, quietly under the song
+                if let by = track.orderedBy, !by.name.isEmpty {
+                  HStack(spacing: unit * 0.7) {
+                    UserAvatar(avatar: by.avatar, name: by.name, size: unit * 2.2)
+                    Text(by.name).font(.system(size: unit * 1.4, weight: .medium)).opacity(0.8).lineLimit(1)
+                  }.padding(.top, unit * 0.7)
+                }
               }
-              Spacer()
-              if let by = track.orderedBy {
-                HStack(spacing: unit * 0.9) {
-                  UserAvatar(avatar: by.avatar, name: by.name, size: unit * 3.4)
-                  Text(by.name).font(.system(size: unit * 1.7, weight: .semibold)).lineLimit(1)
-                }.padding(unit * 0.4).padding(.trailing, unit).background(
-                  .black.opacity(0.4), in: Capsule())
-              }
+              Spacer(minLength: 0)
+              joinCard(unit: unit, large: false)
             }
             VStack(spacing: unit) {
               if singing.showMelody, singing.melodyState == .ready {
@@ -67,7 +68,7 @@ struct TVView: View {
               lyrics(unit: unit).opacity(showVideo ? 0 : 1).accessibilityHidden(showVideo)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             footer(unit: unit)
-          }.padding(.horizontal, unit * 5).padding(.top, unit * 3).padding(.bottom, unit * 2.5)
+          }.padding(.horizontal, unit * 5).padding(.top, max(unit * 3, 64)).padding(.bottom, unit * 2.5)
         } else {
           VStack(spacing: unit * 2.5) {
             HStack(spacing: unit * 1.2) {
@@ -218,6 +219,10 @@ struct TVView: View {
       guard !Task.isCancelled else { return }
       withAnimation(.easeInOut(duration: 0.5)) { palette = result }
     }
+    .task(id: room.code == nil && !room.isInJam) {
+      // The TV always shows how to join, so it opens this Mac's room when it can without asking anyone to sign in.
+      if room.code == nil, !room.isInJam { await room.openRoom(prompt: false) }
+    }
     .task {
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(1))
@@ -367,7 +372,6 @@ struct TVView: View {
           }
         }
         Spacer(minLength: 0)
-        joinCard(unit: unit, large: false)
       }
     }
   }
@@ -376,22 +380,14 @@ struct TVView: View {
     if let code = room.code, let url = room.joinURL {
       if large {
         VStack(spacing: unit * 1.5) {
-          QRCodeView(text: url.absoluteString, size: unit * 16).padding(unit).background(
-            .white, in: RoundedRectangle(cornerRadius: unit))
-          Text(code).font(.system(size: unit * 5, weight: .bold, design: .monospaced)).tracking(
-            unit * 0.5)
+          StyledQRCode(text: url.absoluteString, size: unit * 18)
+          Text(code).font(.system(size: unit * 5, weight: .bold, design: .monospaced)).tracking(unit * 0.5)
         }
       } else {
-        HStack(spacing: unit * 1.2) {
-          QRCodeView(text: url.absoluteString, size: unit * 6.5).padding(unit * 0.45).background(
-            .white, in: RoundedRectangle(cornerRadius: unit * 0.5))
-          VStack(alignment: .leading, spacing: unit * 0.3) {
-            Text("SCAN TO JOIN").font(.system(size: unit * 1.1, weight: .medium)).opacity(0.7)
-            Text(code).font(.system(size: unit * 2.6, weight: .bold, design: .monospaced)).tracking(
-              unit * 0.25)
-          }
-        }.padding(unit * 0.8).background(
-          .black.opacity(0.45), in: RoundedRectangle(cornerRadius: unit))
+        VStack(spacing: unit * 0.4) {
+          StyledQRCode(text: url.absoluteString, size: unit * 8)
+          Text(code).font(.system(size: unit * 1.6, weight: .bold, design: .monospaced)).tracking(unit * 0.2)
+        }
       }
     } else {
       Button {

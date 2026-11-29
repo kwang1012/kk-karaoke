@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "api", "runtimeExecutable": "env", "runtimeArgs": ["AUTH_REQUIRED=0", "backend/.venv/bin/python", "-m", "uvicorn", "main:app", "--app-dir", "backend", "--port", "8000"], "port": 8000 },
+    { "name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "frontend", "run", "start"], "port": 3000 }
+  ]
+}

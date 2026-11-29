@@ -8,8 +8,9 @@ const MOD = isMac ? '⌘' : 'Ctrl';
 
 const SHORTCUTS: { keys: string[]; label: TranslationKey }[] = [
   { keys: ['Space'], label: 'editor.help.play' },
-  { keys: ['Enter'], label: 'editor.help.stamp' },
+  { keys: ['Enter'], label: 'editor.help.tapWord' },
   { keys: [`${MOD} Enter`], label: 'editor.help.stampInLine' },
+  { keys: ['Enter'], label: 'editor.help.stamp' },
   { keys: ['↑', '↓'], label: 'editor.help.move' },
   { keys: ['[', ']'], label: 'editor.help.nudge' },
   { keys: ['Delete'], label: 'editor.help.delete' },

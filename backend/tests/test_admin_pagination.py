@@ -50,6 +50,8 @@ def test_scrolls_all_pages_once_in_deterministic_order(songs):
     ("notReady", lambda i: not i % 4),
     ("noLyrics", lambda i: not i % 3),
     ("noMelody", lambda i: bool(i % 4) and not i % 5),
+    ("ready", lambda i: bool(i % 4)),
+    ("attention", lambda i: bool(i % 4) and not i % 3),  # playable, and no synced lyrics
 ])
 def test_filters_and_counts_cover_all_songs_not_just_loaded_rows(songs, filter, predicate):
     expected = [f"song{i:03}" for i in reversed(range(75)) if predicate(i)]

@@ -23,7 +23,7 @@ export type AdminSong = {
   updated: number;
 };
 
-export type SongFilter = 'all' | 'notReady' | 'noLyrics' | 'noMelody' | 'badTiming';
+export type SongFilter = 'all' | 'notReady' | 'noLyrics' | 'noMelody' | 'badTiming' | 'ready' | 'attention';
 export type AdminSongPage = {
   songs: AdminSong[];
   nextCursor: string | null;

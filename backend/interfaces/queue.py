@@ -13,6 +13,11 @@ import time
 
 HISTORY_SIZE = history.HISTORY_SIZE
 
+# Songs already played that stay at the front of a room's queue (to go back to), and how many more than that
+# may pile up before the oldest are dropped. Trimming in batches keeps it from happening after every song.
+PLAYED_KEEP = 30
+PLAYED_TRIM_BATCH = 20
+
 
 def _same_entry(stored: Track, other: Track) -> bool:
     """Whether two tracks are the same queue entry (a song can be queued more than once).
@@ -246,6 +251,32 @@ class RedisQueueInterface:
     def set_current_idx(self, room_id: str, idx: int) -> None:
         key = RedisKeys.room_queue_idx(room_id)
         self.redis.set(key, idx)
+
+    def trim_played(self, room_id: str, keep: int = PLAYED_KEEP, batch: int = PLAYED_TRIM_BATCH) -> int:
+        """Drop the oldest played songs once more than `keep + batch` are behind the current one.
+
+        The queue and the current index change together, in one Redis transaction, so the current song stays
+        the same one. Returns how many songs were dropped; clients drop the same number from their copy.
+        """
+        key = RedisKeys.room_queue(room_id)
+        idx_key = RedisKeys.room_queue_idx(room_id)
+        with self.redis.pipeline() as pipe:
+            for _ in range(5):
+                try:
+                    pipe.watch(key, idx_key)
+                    raw_idx = pipe.get(idx_key)
+                    idx = int(raw_idx) if raw_idx is not None else 0
+                    if idx < keep + batch or idx >= pipe.llen(key):
+                        return 0
+                    drop = idx - keep
+                    pipe.multi()
+                    pipe.ltrim(key, drop, -1)
+                    pipe.set(idx_key, keep)
+                    pipe.execute()
+                    return drop
+                except redis.WatchError:
+                    continue
+        return 0
 
     def update_track_status(self, room_id: str, track: Track) -> None:
         key = RedisKeys.room_queue(room_id)

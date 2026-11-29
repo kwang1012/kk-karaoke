@@ -37,6 +37,32 @@ struct LyricsNavigationTests {
     }
 }
 
+struct SectionHistoryTests {
+    @Test func backAndForwardWalkThroughSections() {
+        var navigation = AppNavigation()
+        #expect(!navigation.canGoBack)
+        navigation.navigate(.library)
+        navigation.navigate(.settings)
+        #expect(navigation.canGoBack && !navigation.canGoForward)
+        navigation.goBack()
+        #expect(navigation.location.section == .library && navigation.canGoForward)
+        navigation.goBack()
+        #expect(navigation.location.section == .browse && !navigation.canGoBack)
+        navigation.goForward()
+        navigation.goForward()
+        #expect(navigation.location.section == .settings)
+    }
+
+    @Test func leavingLyricsGoesBackToWhereItWasOpened() {
+        var navigation = AppNavigation()
+        navigation.navigate(.library)
+        navigation.toggleLyrics()
+        navigation.navigate(.settings)
+        navigation.goBack()
+        #expect(navigation.location.section == .library)
+    }
+}
+
 struct ModelsTests {
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
@@ -84,5 +110,17 @@ struct ModelsTests {
         let client = APIClient(baseURL: URL(string: "http://localhost:8080/api")!)
         #expect(try client.url("search", query: ["q": "a b"]).absoluteString == "http://localhost:8080/api/search?q=a%20b")
         #expect(try client.stemURL(.vocal, trackId: "abc").absoluteString == "http://localhost:8080/api/tracks/vocal/abc")
+    }
+}
+
+struct StyledQRCodeTests {
+    @Test func modulesHaveFinderPatternsAtThreeCorners() throws {
+        let m = try #require(QRCode.modules(for: "https://example.com/join/ABCD1234"))
+        let n = m.count
+        #expect(n >= 21 && m.allSatisfy { $0.count == n })
+        for (x, y) in [(0, 0), (n - 7, 0), (0, n - 7)] {
+            #expect(m[y][x] && m[y][x + 6] && m[y + 6][x] && m[y + 6][x + 6])
+            #expect(!m[y + 1][x + 1] && m[y + 3][x + 3])
+        }
     }
 }

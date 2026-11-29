@@ -20,8 +20,10 @@ import html
 import logging
 import re
 import zlib
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 import httpx
 from urllib.parse import quote
@@ -30,6 +32,31 @@ import config
 from services.word_timing import WordLine, is_credit_line, parse_yrc
 
 log = logging.getLogger(__name__)
+
+
+# --- provider outages -------------------------------------------------------------
+# A provider that errors (timeout, 5xx, 429, no connection) looks exactly like one that has no such
+# song. A caller that wants to tell them apart wraps its search in `watch_outages()`.
+_outages: ContextVar[Optional[set]] = ContextVar("lyrics_outages", default=None)
+
+
+def note_unavailable(source: str) -> None:
+    """Record that `source` could not be asked, as opposed to answering that it has nothing."""
+    seen = _outages.get()
+    if seen is not None:
+        seen.add(source)
+
+
+@contextmanager
+def watch_outages() -> Iterator[set]:
+    """Yields the set of providers that could not be reached while the block runs."""
+    seen: set = set()
+    token = _outages.set(seen)
+    try:
+        yield seen
+    finally:
+        _outages.reset(token)
+
 
 _NETEASE_HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/"}
 LRCLIB_SEARCH = "https://lrclib.net/api/search"
@@ -238,6 +265,7 @@ def lrclib_json(url: str, params: dict):
             log.info("LRCLib unavailable (%s); retrying %s", status, params)
             time.sleep(LRCLIB_BACKOFF_S * 2 ** attempt)
     log.warning("LRCLib stayed unavailable for %s %s", url, params)
+    note_unavailable("lrclib")
     return None
 
 
@@ -265,6 +293,7 @@ def netease_entries(variants: list[str], names: list[str]) -> list[Entry]:
                                data={"s": q, "type": 1, "limit": 10, "offset": 0}
                                ).json().get("result", {}).get("songs", []) or []
         except Exception as e:  # noqa: BLE001
+            note_unavailable("netease")
             log.warning("NetEase search failed for %r: %r", q, e)
             continue
         for song in songs:
@@ -281,6 +310,7 @@ def _fetch_netease_lrc(entry: Entry) -> None:
         data = httpx.get(NETEASE_LYRIC, timeout=10, headers=_NETEASE_HEADERS,
                          params={"id": entry.netease_id, "lv": 1, "kv": 1, "tv": -1, "yv": 1}).json()
     except Exception as e:  # noqa: BLE001
+        note_unavailable("netease")
         log.warning("NetEase lyric fetch failed for %s: %r", entry.netease_id, e)
         return
     text = (data.get("lrc") or {}).get("lyric") or ""
@@ -354,6 +384,7 @@ def qq_entries(variants: list[str], names: list[str]) -> list[Entry]:
                               params={"w": q, "format": "json", "n": 10, "p": 1}
                               ).json().get("data", {}).get("song", {}).get("list", []) or []
         except Exception as e:  # noqa: BLE001
+            note_unavailable("qq")
             log.warning("QQ Music search failed for %r: %r", q, e)
             continue
         for song in songs:
@@ -371,6 +402,7 @@ def _fetch_qq_lrc(entry: Entry) -> None:
         data = httpx.get(QQ_LYRIC, timeout=10, headers=_QQ_HEADERS,
                          params={"songmid": entry.ref, "format": "json", "nobase64": 1}).json()
     except Exception as e:  # noqa: BLE001
+        note_unavailable("qq")
         log.warning("QQ Music lyric fetch failed for %s: %r", entry.ref, e)
         return
     text = data.get("lyric") or ""
@@ -387,6 +419,7 @@ def kugou_entries(variants: list[str], names: list[str]) -> list[Entry]:
             songs = httpx.get(KUGOU_SEARCH, timeout=10, params={"format": "json", "keyword": q, "page": 1, "pagesize": 10}
                               ).json().get("data", {}).get("info", []) or []
         except Exception as e:  # noqa: BLE001
+            note_unavailable("kugou")
             log.warning("Kugou search failed for %r: %r", q, e)
             continue
         for song in songs:
@@ -420,6 +453,7 @@ def _fetch_kugou_lrc(entry: Entry) -> None:
         data = httpx.get(KUGOU_LYRIC, timeout=10, params={**params, "client": "pc", "fmt": "lrc"}).json()
         text = base64.b64decode(data.get("content") or "").decode("utf-8", errors="ignore")
     except Exception as e:  # noqa: BLE001
+        note_unavailable("kugou")
         log.warning("Kugou lyric fetch failed for %s: %r", entry.ref, e)
         return
     if _has_timestamps(text):
@@ -437,6 +471,7 @@ def kuwo_entries(variants: list[str], names: list[str]) -> list[Entry]:
                 "rformat": "json", "encoding": "utf8"}).text
             songs = ast.literal_eval(text).get("abslist", []) or []  # JSON with single quotes
         except Exception as e:  # noqa: BLE001
+            note_unavailable("kuwo")
             log.warning("KuWo search failed for %r: %r", q, e)
             continue
         for song in songs:
@@ -459,6 +494,7 @@ def _fetch_kuwo_lrc(entry: Entry) -> None:
         data = httpx.get(KUWO_LYRIC, timeout=10, headers=_KUWO_HEADERS, params={"musicId": entry.ref}).json()
         rows = (data.get("data") or {}).get("lrclist") or []
     except Exception as e:  # noqa: BLE001
+        note_unavailable("kuwo")
         log.warning("KuWo lyric fetch failed for %s: %r", entry.ref, e)
         return
     lines = []
@@ -487,6 +523,7 @@ def _spotify_bearer() -> Optional[str]:
         _spotify_token.update(value=r["access_token"], expires=time.time() + int(r.get("expires_in", 3600)) - 60)
         return _spotify_token["value"]
     except Exception as e:  # noqa: BLE001
+        note_unavailable("spotify")
         log.warning("Spotify token request failed: %r", e)
         return None
 
@@ -505,6 +542,7 @@ def spotify_entries(variants: list[str], names: list[str]) -> list[Entry]:
                               params={"q": q, "type": "track", "limit": 10}
                               ).json().get("tracks", {}).get("items", []) or []
         except Exception as e:  # noqa: BLE001
+            note_unavailable("spotify")
             log.warning("Spotify search failed for %r: %r", q, e)
             continue
         for item in items:
@@ -545,6 +583,7 @@ def _fetch_spicy_lrc(entry: Entry) -> None:
             return
         words, lrc = parse_spicy(r.json().get("Body") or {})
     except Exception as e:  # noqa: BLE001
+        note_unavailable("spicy")
         log.warning("Spicy Lyrics fetch failed for %s: %r", entry.ref, e)
         return
     entry.word_lines = words
@@ -672,6 +711,7 @@ def binimum_entries(variants: list[str], names: list[str]) -> list[Entry]:
             rows = httpx.get(BINIMUM_SEARCH, timeout=15, follow_redirects=True,
                              params={"song": song, **({"artist": artist} if artist else {})}).json().get("results", []) or []
         except Exception as e:  # noqa: BLE001
+            note_unavailable("binimum")
             log.warning("Binimum search failed for %r: %r", song, e)
             continue
         for row in rows:
@@ -691,6 +731,7 @@ def _fetch_binimum_lrc(entry: Entry) -> None:
         if r.status_code == 200:
             _read_ttml(entry, r.text)
     except Exception as e:  # noqa: BLE001
+        note_unavailable("binimum")
         log.warning("Binimum lyric fetch failed for %s: %r", entry.ref, e)
         return
 
@@ -710,6 +751,7 @@ def unison_for_video(video_id: str, duration_s: Optional[float]) -> Optional[Ent
         r = httpx.get(f"{UNISON}/lyrics", params={"v": video_id}, timeout=10)
         data = (r.json().get("data") or {}) if r.status_code == 200 else {}
     except Exception as e:  # noqa: BLE001
+        note_unavailable("unison")
         log.warning("Unison lookup failed for %s: %r", video_id, e)
         return None
     if not data.get("lyrics"):
@@ -731,6 +773,7 @@ def unison_entries(variants: list[str], names: list[str]) -> list[Entry]:
             rows = httpx.get(f"{UNISON}/lyrics/search", params={"q": q, "limit": 10}, timeout=10
                              ).json().get("data") or []
         except Exception as e:  # noqa: BLE001
+            note_unavailable("unison")
             log.warning("Unison search failed for %r: %r", q, e)
             continue
         for row in rows if isinstance(rows, list) else []:
@@ -748,6 +791,7 @@ def _fetch_unison_lrc(entry: Entry) -> None:
         r = httpx.get(f"{UNISON}/lyrics", params={"v": entry.ref}, timeout=10)
         data = (r.json().get("data") or {}) if r.status_code == 200 else {}
     except Exception as e:  # noqa: BLE001
+        note_unavailable("unison")
         log.warning("Unison fetch failed for %s: %r", entry.ref, e)
         return
     _read_unison(entry, data)
@@ -763,6 +807,7 @@ def lyrics_ovh_plain(title: str, names: list[str]) -> Optional[str]:
             r = httpx.get(f"{LYRICS_OVH}/{quote(name, safe='')}/{quote(title, safe='')}", timeout=10)
             text = (r.json().get("lyrics") or "").strip() if r.status_code == 200 else ""
         except Exception as e:  # noqa: BLE001
+            note_unavailable("lyrics_ovh")
             log.warning("lyrics.ovh failed for %r by %r: %r", title, name, e)
             continue
         if text:

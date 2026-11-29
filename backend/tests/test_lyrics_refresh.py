@@ -224,3 +224,60 @@ def test_the_retry_leaves_provider_lyrics_and_hand_edits_alone(retries):
     save("t2", "approximate", source="whisper", edited=True)
     assert pr.retry_lyrics("t1") == {"found": True} and pr.retry_lyrics("t2") == {"found": True}
     assert retries["answers"] == [] and retries["scheduled"] == []
+
+
+# --- providers that are down are not providers without the song -----------------------
+
+@pytest.fixture
+def outage(retries, monkeypatch):
+    """`find_lyrics` finds nothing and (while `state["down"]` is set) reports LRCLib as unreachable."""
+    monkeypatch.setattr(ls, "OUTAGE_PAUSE_S", 0)
+    retries["down"] = True
+    calls = []
+
+    def find(*a):
+        calls.append(a)
+        if retries["down"]:
+            ls.providers.note_unavailable("lrclib")
+        return retries["answers"].pop(0) if retries["answers"] else None
+
+    monkeypatch.setattr(pr, "find_lyrics", find)
+    retries["calls"] = calls
+    return retries
+
+
+def test_an_outage_is_asked_again_before_giving_up(outage):
+    outage["answers"] = [None, ls.LyricsResult("[00:01.00]real", "lrclib", "synced", VID)]
+    result, down = ls.find_lyrics_checked("S", ["A"], None, 200, None, finder=pr.find_lyrics)
+    assert result.source == "lrclib" and len(outage["calls"]) == 2
+
+
+def test_every_provider_answering_is_not_asked_again(outage):
+    outage["down"] = False
+    result, down = ls.find_lyrics_checked("S", ["A"], None, 200, None, finder=pr.find_lyrics)
+    assert result is None and down == [] and len(outage["calls"]) == 1
+
+
+def test_an_outage_holds_the_transcript_and_retries_soon(outage, env):
+    pr._find_lyrics(Track(id="t1", name="S", artists=[]), pr._Identity(VID, "S", "A", 200, None))
+    assert ls.read_meta("t1")["lyrics_pending"] == ["lrclib"]
+    assert outage["scheduled"] == [("retry_lyrics", ["t1", 0], 120)]
+
+
+def test_words_alone_are_not_held_for_an_outage(outage, monkeypatch):
+    monkeypatch.setattr(pr, "find_plain_lyrics", lambda *a: ls.PlainLyrics("words", "lrclib", VID))
+    pr._find_lyrics(Track(id="t1", name="S", artists=[]), pr._Identity(VID, "S", "A", 200, None))
+    assert "lyrics_pending" not in ls.read_meta("t1")
+    assert outage["scheduled"] == [("retry_lyrics", ["t1", 0], 600)]
+
+
+def test_the_outage_retries_end_with_the_transcript(outage, monkeypatch):
+    ls.write_meta("t1", {"video_id": VID, "lyrics_pending": ["lrclib"]})
+    heard = []
+    monkeypatch.setattr(pr, "_listen_and_verify", lambda track, who: heard.append(ls.read_meta("t1").get("lyrics_pending")))
+    monkeypatch.setattr(pr.r2, "local", lambda prefix, tid: type("P", (), {"exists": lambda self: True})())
+    pr.retry_lyrics("t1", 0)   # still down: asks again, holds
+    assert outage["scheduled"][-1] == ("retry_lyrics", ["t1", 1], 600) and heard == []
+    pr.retry_lyrics("t1", 1)   # the last outage retry is spent: the transcript may be made
+    assert heard == [None]
+    assert outage["scheduled"][-1] == ("retry_lyrics", ["t1", 0], 600)  # back to the slow schedule

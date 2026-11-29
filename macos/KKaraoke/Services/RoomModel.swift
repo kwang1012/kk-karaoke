@@ -313,8 +313,10 @@ final class RoomModel {
     }
 
     /// Opens this Mac's room so others can join with its code.
-    func openRoom() async {
+    /// `prompt: false` is for opening it unasked: with no sign-in to hand, it does nothing rather than ask for one.
+    func openRoom(prompt: Bool = true) async {
         guard let client = clientProvider?() else { return }
+        if !prompt, let auth, auth.isEnabled, auth.accessToken == nil { return }
         if let auth, !auth.requireSignIn(.host, retry: { [weak self] in Task { await self?.openRoom() } }) { return }
         message = nil
         do {

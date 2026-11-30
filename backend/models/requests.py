@@ -38,6 +38,8 @@ class CandidateOrigin(CamelModel):
     source: str = Field(max_length=40)
     confidence: Literal["verified", "synced", "approximate", "unsynced"] = "approximate"
     notes: list[str] = Field(default_factory=list, max_length=10)
+    # Whose per-word timing the sheet's words carry, when it came with some.
+    word_source: Optional[str] = Field(default=None, max_length=40)
 
 
 class LyricSinger(CamelModel):

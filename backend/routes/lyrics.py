@@ -362,6 +362,8 @@ def update_lyrics(track_id: str, data: UpdateLyricsRequest):
             {**meta, "edited": True}, data.aligned.score,
             [(line.time, [(w.start, w.end, w.text) for w in line.words], line.guess) for line in data.aligned.lines],
         )
+        if data.origin and data.origin.word_source and meta.get("word_source") == "aligned":
+            meta = {**meta, "word_origin": data.origin.word_source}  # the words are still the provider's
         write_meta(track_id, meta)
     elif meta:
         meta = {**meta, "edited": True}

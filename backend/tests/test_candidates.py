@@ -96,3 +96,13 @@ def test_romanized_korean_is_listed_but_never_recommended(world):
     world["lrclib"] = [providers.Entry("lrclib", "PSYCHO", ["BABYMONSTER"], 204, synced=romanized)]
     [c] = gather()
     assert c["fit"] == "poor" and "Latin letters" in c["notes"][0]
+
+
+def test_a_word_timed_sheet_brings_its_words(world):
+    from services import word_timing
+    lines = [word_timing.WordLine(float(i), [(float(i), float(i) + 0.5, "line"), (float(i) + 0.5, float(i) + 1, f" {i}")], float(i) + 1) for i in range(10)]
+    entry = providers.Entry("netease", "PSYCHO", ["BABYMONSTER"], 204, synced=ls.format_lrc([(float(i), f"line {i}") for i in range(10)]), word_lines=lines)
+    entry.netease_id = 1
+    world["netease"] = [entry]
+    [c] = gather()
+    assert c["words"] and len(c["rich"]) == 10 and c["rich"][0]["words"][0]["text"].startswith("line")

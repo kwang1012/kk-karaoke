@@ -19,6 +19,8 @@ export type Candidate = {
   lines: number;
   /** Every word is timed, not only each line. */
   words?: boolean;
+  /** The lines with their word timing (and singers), keyed to `lrc` by time and text. */
+  rich?: { id: string; time: number; text: string; end?: number | null; singer?: unknown; role?: 'lead' | 'background'; words?: { start: number; end: number; text: string }[] | null }[] | null;
   fit: Fit;
   notes: string[];
   videoId: string | null;
@@ -39,7 +41,8 @@ export function candidateConfidence(c: Candidate): Confidence {
 
 /** What a save records about a sheet chosen from the list. */
 export function originOf(c: Candidate) {
-  return { source: c.source, confidence: candidateConfidence(c), notes: c.notes };
+  const hasWords = !!c.words && !!c.rich?.some((l) => l.words?.length);
+  return { source: c.source, confidence: candidateConfidence(c), notes: c.notes, ...(hasWords ? { wordSource: c.source } : {}) };
 }
 
 /** The first lines of a candidate, for a glance at whether it is the right song. */

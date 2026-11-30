@@ -11,7 +11,7 @@ import { alignedPayload, applyProposal, attachSaved, richPayload, type Proposal 
 import CandidatesDialog from 'src/components/LyricsEditor/CandidatesDialog';
 import { originOf, type Candidate } from 'src/components/LyricsEditor/candidates';
 import ConfirmDialog from 'src/components/LyricsEditor/ConfirmDialog';
-import type { LyricsInfo } from 'src/components/LyricsEditor/info';
+import { shownInfo, type LyricsInfo } from 'src/components/LyricsEditor/info';
 import LineRow, { type RowActions } from 'src/components/LyricsEditor/LineRow';
 import {
   activeIndex, activeWord, alignmentSignature, formatLrc, insertAfter, mapText, newRow, nextWord, nudge, parseLrc, problems, removeAt, setText, splitWords, stampWord,
@@ -430,13 +430,16 @@ export default function LyricsEditor({
     const parsed = c.lrc ? parseLrc(c.lrc) : { rows: splitPlain(c.plain ?? ''), headers: [] as string[] };
     // The audio found the whole sheet to be a fixed distance off: start it where the singing is.
     const offset = c.audio?.status === 'corrected' ? c.audio.offsetS : 0;
-    commit(offset ? shiftAll(parsed.rows, offset) : parsed.rows);
+    // Its per-word timing comes with it, for the lines whose time and text agree.
+    const withWords = c.rich?.length ? attachSaved(parsed.rows, c.rich as Parameters<typeof attachSaved>[1]) : parsed.rows;
+    commit(offset ? shiftAll(withWords, offset) : withWords);
     setHeaders(parsed.headers);
     setView('lines');
     setSelected(0);
-    setAlignKnown(false);
+    const chosen = originOf(c);
+    setAlignKnown(!!chosen.wordSource);
     setAlignScore(null);
-    setOrigin(originOf(c));
+    setOrigin(chosen);
     setChooseOpen(false);
     say('warn', t('editor.candidates.chosen', { count: c.lines, source: t(`editor.source.${c.source}` as TranslationKey) }));
   };
@@ -561,7 +564,7 @@ export default function LyricsEditor({
         </div>
       </div>
 
-      {info && <Provenance info={info} dirty={dirty} untimedOnly={untimedOnly} />}
+      {info && <Provenance info={shownInfo(info, origin)} dirty={dirty && !origin} untimedOnly={untimedOnly} />}
       {note && <p role="status" className={cn('text-sm', noteTone[note.kind])}>{note.text}</p>}
       {untimedOnly && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">{t('editor.untimedBanner')}</p>}
 

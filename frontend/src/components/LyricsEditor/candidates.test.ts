@@ -34,3 +34,9 @@ test('lengths read as minutes and seconds', () => {
   assert.equal(lengthLabel(196), '3:16');
   assert.equal(lengthLabel(null), '?');
 });
+
+test('a sheet with word timing records whose words they are', () => {
+  const rich = [{ id: 'a', time: 1, text: 'one', words: [{ start: 1, end: 1.5, text: 'one' }] }];
+  assert.equal(originOf({ ...base, words: true, rich }).wordSource, 'lrclib');
+  assert.equal(originOf({ ...base, words: true }).wordSource, undefined);
+});

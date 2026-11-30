@@ -50,3 +50,15 @@ export const toneClass: Record<Tone, string> = {
   warn: 'bg-amber-500',
   muted: 'bg-muted-foreground/40',
 };
+
+/** What the chips say while a picked sheet is not saved yet: the sheet's own origin, not the one it replaces. */
+export function shownInfo(
+  info: LyricsInfo,
+  origin: { source: string; confidence: Confidence; notes: string[]; wordSource?: string } | null,
+): LyricsInfo {
+  if (!origin) return info;
+  return {
+    ...info, source: origin.source, confidence: origin.confidence, notes: origin.notes, edited: true,
+    hasWords: !!origin.wordSource, wordSource: origin.wordSource ?? null, wordOrigin: null, aligned: null, audioCheck: null,
+  };
+}

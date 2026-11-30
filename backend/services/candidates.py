@@ -45,6 +45,7 @@ class Candidate:
     plain: Optional[str] = None         # the words alone
     lines: int = 0
     words: bool = False                 # every word is timed, not only each line
+    rich: Optional[list[dict]] = None   # the lines with their words (and singers), keyed to `lrc` by time and text
     fit: str = "maybe"                  # good | maybe | poor
     notes: list[str] = field(default_factory=list)
     video_id: Optional[str] = None      # the YouTube Music recording these were timed for
@@ -61,6 +62,30 @@ def _tidy(lrc: Optional[str]) -> Optional[str]:
     if not lrc:
         return lrc
     return ls._finish(ls.LyricsResult(lrc, "", "synced")).lrc
+
+
+def _rich_lines(entry: providers.Entry, title: str, names: list[str]) -> Optional[list[dict]]:
+    """
+    The per-word timing a provider gave for a sheet, as the editor keeps it (id, time, text, end, singer,
+    role, words), or None. Choosing the sheet then keeps its words, the same as picking it automatically.
+    """
+    if not (entry.word_lines or entry.lyric_lines):
+        return None
+    try:
+        lines = ls._word_result(entry, None, title, names).lines
+    except Exception as e:  # noqa: BLE001 - a sheet whose words cannot be read is still a sheet
+        log.warning("Could not read the words of %s's sheet for %r: %r", entry.source, title, e)
+        return None
+    if lines and any(line.get("words") for line in lines):
+        return lines
+    if entry.word_lines and entry.synced:
+        sheet = ls.parse_lrc(entry.synced)
+        words = ls.match_words(sheet, entry.word_lines)
+        rich = [{"id": f"line-{i}", "time": t, "text": text, "end": None, "singer": None, "role": "lead",
+                 "words": [{"start": s, "end": e, "text": w} for s, e, w in words[ls._cs(t)]]}
+                for i, (t, text) in enumerate(sheet) if ls._cs(t) in words]
+        return rich or None
+    return None
 
 
 def _count_plain(text: str) -> int:
@@ -223,9 +248,10 @@ def gather(
         for entry, diff, (fit, notes) in entries[:MAX_NETEASE_FETCHES]:
             fetch(entry)
             if entry.synced:
+                rich = _rich_lines(entry, title, names)
                 out.append(Candidate(entry.source, entry.title, entry.artists, entry.duration_s, diff, lrc=entry.synced,
-                                     lines=len(ls.parse_lrc(entry.synced)), words=bool(entry.word_lines),
-                                     fit=fit, notes=notes))
+                                     lines=len(ls.parse_lrc(entry.synced)), words=bool(rich),
+                                     rich=rich, fit=fit, notes=notes))
         return out
 
     def load_vocals():

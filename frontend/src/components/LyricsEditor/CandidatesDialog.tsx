@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Clock, Loader2, TriangleAlert } from 'lucide-react';
+import { CircleAlert, Clock, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'src/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from 'src/components/ui/dialog';
@@ -119,16 +119,10 @@ export default function CandidatesDialog({
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium">
                   <span className={cn('rounded-full border px-2 py-0.5', FIT_TONE[c.fit])}>{t(`editor.candidates.fit.${c.fit}` as TranslationKey)}</span>
-                  <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-muted-foreground">
-                    {isTimed(c) ? <Check className="size-3" /> : <Clock className="size-3" />}
-                    {t(c.words ? 'editor.candidates.words' : isTimed(c) ? 'editor.candidates.timed' : 'editor.candidates.plain')}
-                  </span>
-                  {c.audio && c.audio.status !== 'inconclusive' && (
-                    <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5', c.audio.status === 'mismatch' ? FIT_TONE.poor : FIT_TONE.good)}>
-                      {c.audio.status === 'mismatch' ? <TriangleAlert className="size-3" /> : <Check className="size-3" />}
-                      {c.audio.status === 'corrected'
-                        ? t('editor.audio.corrected', { offset: `${c.audio.offsetS > 0 ? '+' : ''}${c.audio.offsetS.toFixed(1)}` })
-                        : t(`editor.audio.${c.audio.status}` as TranslationKey)}
+                  {(c.words || !isTimed(c)) && (
+                    <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-muted-foreground">
+                      {!isTimed(c) && <Clock className="size-3" />}
+                      {t(c.words ? 'editor.candidates.words' : 'editor.candidates.plain')}
                     </span>
                   )}
                 </div>

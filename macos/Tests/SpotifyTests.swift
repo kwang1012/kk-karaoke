@@ -50,6 +50,22 @@ struct SpotifyTests {
     #expect(room.currentTrack?.id == "c")
   }
 
+  @Test func lyricsAloneFollowSpotifysPosition() {
+    let player = PlayerModel()
+    var asked: [PlayerModel.Control] = []
+    player.onLyricsOnlyControl = { asked.append($0) }
+    player.showLyricsOnly(for: SpotifyTrack(id: "s", name: "顏色", artist: "Gareth.T", duration: 211)!, artwork: nil, using: nil)
+    #expect(player.lyricsOnly && player.track?.name == "顏色" && player.duration == 211 && !player.isPlaying)
+    player.updateLyricsClock(position: 42, playing: true)
+    #expect(player.isPlaying && abs(player.currentTime - 42) < 0.5)
+    player.perform(.pause)
+    player.seek(to: 10)
+    #expect(asked == [.pause, .seek(10)]) // Spotify is asked; nothing is paused here
+    #expect(player.isPlaying)
+    player.stop()
+    #expect(!player.lyricsOnly)
+  }
+
   @Test func whenOffNothingIsTakenOver() {
     let suite = UserDefaults(suiteName: "test.spotify.\(UUID().uuidString)")!
     let takeover = SpotifyTakeover(defaults: suite)

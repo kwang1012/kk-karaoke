@@ -1,12 +1,17 @@
+import asyncio
 import os
-from typing import Union
+import threading
+import time
+from typing import Optional, Union
 import hashlib
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from auth import require_host
 from models.track import LyricsDelay
 from models.requests import AlignRequest, UpdateLyricsRequest
 from managers import r2
 from services import library, lyrics_reports
-from services.lyrics_sources import details_for_line, format_lrc, normalize_vocal_markers, is_guess, lyrics_summary, read_meta, set_aligned, words_for_line, write_meta
+from services.lyrics_sources import find_lyrics, parse_lrc, details_for_line, format_lrc, normalize_vocal_markers, is_guess, lyrics_summary, read_meta, set_aligned, words_for_line, write_meta
 from services.tasks import celery
 from managers import catalog
 from utils import LYRICS_DIR, get_lyrics_path
@@ -28,6 +33,48 @@ katsu = cutlet.Cutlet()
 detector = LanguageDetectorBuilder.from_languages(
     *[Language.JAPANESE, Language.KOREAN, Language.ENGLISH, Language.CHINESE]
 ).build()
+
+
+class LookupRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    artist: str = Field(default="", max_length=200)
+    album: Optional[str] = Field(default=None, max_length=200)
+    duration: Optional[float] = Field(default=None, ge=0, le=7200)
+
+
+_LOOKUP_TTL_S = 6 * 3600
+_lookups: dict[tuple, tuple[float, dict]] = {}
+_lookups_lock = threading.Lock()
+
+
+def _lookup_lyrics(body: LookupRequest) -> dict:
+    """Timed lyrics for a song by its name, with no recording of ours behind it (a Spotify song that has no karaoke version)."""
+    key = (body.title.casefold(), body.artist.casefold(), round(body.duration or 0))
+    now = time.monotonic()
+    with _lookups_lock:
+        hit = _lookups.get(key)
+    if hit and now - hit[0] < _LOOKUP_TTL_S:
+        return hit[1]
+    names = [n.strip() for n in body.artist.split(",") if n.strip()]
+    result = find_lyrics(body.title, names, body.album, body.duration, None)
+    lines = parse_lrc(result.lrc) if result else []
+    answer = {
+        "lyrics": [{"time": round(t, 2), "text": text, "romanized": None} for t, text in lines],
+        "content": "", "delay": 0, "confidence": result.confidence if result else None, "video_id": None,
+    }
+    if lines:  # a song with none is asked again next time: a provider may have been down
+        with _lookups_lock:
+            _lookups[key] = (now, answer)
+    return answer
+
+
+@router.post("/lookup")
+async def lookup_lyrics(body: LookupRequest, _host: dict = Depends(require_host)):
+    """Lyrics by title and artist, for a song that is played elsewhere: the Mac app shows them while Spotify plays it."""
+    answer = await asyncio.to_thread(_lookup_lyrics, body)
+    if not answer["lyrics"]:
+        return JSONResponse(status_code=404, content={"error": "Lyrics not found"})
+    return JSONResponse(content=answer)
 
 
 @router.post("/delay")

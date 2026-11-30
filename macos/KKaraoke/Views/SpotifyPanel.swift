@@ -68,16 +68,6 @@ struct SpotifyPanel: View {
     .onChange(of: spotify.web.isConnected) { _, _ in spotify.refreshAhead() }
   }
 
-  /// A word under the song when it will not simply be sung: why not, or what is happening to it.
-  private static func caption(_ stage: SpotifyTakeover.Now.Stage) -> String? {
-    switch stage {
-    case .missing: tr("No karaoke version")
-    case .failed: tr("Couldn't check. Trying again.")
-    case .preparing: tr("Preparing the karaoke version")
-    case .singing, .matching, .queued: nil
-    }
-  }
-
   @ViewBuilder private var upNext: some View {
     if let message = spotify.aheadMessage {
       Text(message).font(.system(size: 12)).foregroundStyle(.red).padding(.horizontal, 8)
@@ -91,16 +81,16 @@ struct SpotifyPanel: View {
           VStack(alignment: .leading, spacing: 3) {
             Text(item.spotify.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
             Text(item.spotify.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-            if let caption = Self.caption(item.stage) {
-              Text(caption).font(.system(size: 11)).foregroundStyle(item.stage == .failed ? Color.orange : .secondary).lineLimit(1)
+            switch item.stage {
+            case .preparing:
+              StageBadge(stage: SongStage(status: item.match?.status ?? "submitted", progress: item.match?.progress))
+            case .missing:
+              Text("Not matched").font(.system(size: 11)).foregroundStyle(.secondary)
+            case .singing, .matching, .queued, .failed:
+              EmptyView()
             }
           }
           Spacer(minLength: 8)
-          switch item.stage {
-          case .singing: LucideIcon("check", size: 14).foregroundStyle(.green).help("Ready to sing")
-          case .preparing, .matching: ProgressView().controlSize(.small)
-          case .queued, .missing, .failed: EmptyView()
-          }
         }
         .padding(.horizontal, 8).padding(.vertical, 8)
       }

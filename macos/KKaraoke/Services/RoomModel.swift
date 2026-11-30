@@ -61,6 +61,8 @@ final class RoomModel {
     /// Called as songs in the queue move through processing, for notifications; not observed.
     @ObservationIgnored var onSongReady: ((Track) -> Void)?
     @ObservationIgnored var onProcessing: (() -> Void)?
+    /// Called for every progress notice, including for songs that are not in the room's queue (Spotify's queued songs).
+    @ObservationIgnored var onSongProgress: ((String, String, Double?) -> Void)?
     /// Songs in the queue still being prepared.
     var processingCount: Int {
         queue.filter { if let status = $0.status { return status != "ready" && status != "failed" && status != "error" } else { return false } }.count
@@ -830,6 +832,7 @@ final class RoomModel {
     private func handleNotify(_ message: SocketMessage) {
         guard let data = message.data, let id = data["track"]?["id"]?.string, let status = data["status"]?.string else { return }
         let progress = data["total"]?.double.flatMap { $0 > 0 ? (data["value"]?.double ?? 0) / $0 : nil }
+        onSongProgress?(id, status, progress)
         for index in queue.indices where queue[index].id == id {
             let before = queue[index].status
             queue[index].status = status

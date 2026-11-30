@@ -144,6 +144,12 @@ extension APIClient {
     /// 404 when the song has no lyrics at all.
     func lyrics(trackId: String) async throws -> LyricsResponse { try await get(LyricsResponse.self, "lyrics/\(trackId)") }
 
+    /// Timed lyrics for a song by its name, when there is no recording of ours behind it (404 when none are found).
+    func lookupLyrics(for track: SpotifyTrack) async throws -> LyricsResponse {
+        struct Body: Encodable { var title: String; var artist: String; var album: String?; var duration: Double? }
+        return try await post(LyricsResponse.self, "lyrics/lookup", body: Body(title: track.name, artist: track.artist, album: track.album, duration: track.duration))
+    }
+
     struct Ignored: Decodable { init(from decoder: Decoder) throws {} }
 
     /// Uses the same one-report-per-song endpoint as the web app.

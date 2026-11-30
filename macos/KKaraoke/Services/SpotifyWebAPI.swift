@@ -288,6 +288,7 @@ final class SpotifyWebAuth {
   func pause() async throws { try await command("PUT", "/me/player/pause") }
   func play() async throws { try await command("PUT", "/me/player/play") }
   func next() async throws { try await command("POST", "/me/player/next") }
+  func seek(to seconds: Double) async throws { try await command("PUT", "/me/player/seek", ["position_ms": String(Int(max(0, seconds) * 1000))]) }
   func setVolume(_ percent: Int) async throws {
     try await command("PUT", "/me/player/volume", ["volume_percent": String(min(100, max(0, percent)))])
   }

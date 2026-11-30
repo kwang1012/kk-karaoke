@@ -243,3 +243,19 @@ def test_musicbrainz_answers_become_titles(monkeypatch):
     assert codes.musicbrainz("HKI492550203") == {"titles": ["顏色"], "artist": "Gareth.T", "seconds": 211.04}
     monkeypatch.setattr(codes, "_mb_get", lambda code: {"recordings": []})
     assert codes.musicbrainz("HKI492550203") is None
+
+
+def test_lyrics_are_found_by_name_for_a_song_with_no_recording(monkeypatch):
+    from routes import lyrics
+    from services.lyrics_sources import LyricsResult
+    lyrics._lookups.clear()
+    calls = []
+    monkeypatch.setattr(lyrics, "find_lyrics", lambda *args: calls.append(args) or LyricsResult("[00:01.00]one\n[00:03.50]two", "lrclib", "synced"))
+    body = lyrics.LookupRequest(title="顏色", artist="Gareth.T, 某人", duration=211)
+    answer = lyrics._lookup_lyrics(body)
+    assert [(l["time"], l["text"]) for l in answer["lyrics"]] == [(1.0, "one"), (3.5, "two")] and answer["confidence"] == "synced"
+    assert calls[0][:2] == ("顏色", ["Gareth.T", "某人"]) and calls[0][4] is None
+    lyrics._lookup_lyrics(body)
+    assert len(calls) == 1  # asked once
+    monkeypatch.setattr(lyrics, "find_lyrics", lambda *args: None)
+    assert lyrics._lookup_lyrics(lyrics.LookupRequest(title="none", artist="x"))["lyrics"] == []

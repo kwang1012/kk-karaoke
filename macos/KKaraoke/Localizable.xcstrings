@@ -6830,6 +6830,23 @@
           }
         }
       }
+    },
+    "Not matched" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未匹配"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未配對"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

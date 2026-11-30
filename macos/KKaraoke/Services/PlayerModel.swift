@@ -164,7 +164,7 @@ final class PlayerModel {
 
     /// The song position now.
     var currentTime: TimeInterval {
-        guard isFollower else { return stems.currentTime }
+        guard isFollower || lyricsOnly else { return stems.currentTime }
         let elapsed = isPlaying ? ProcessInfo.processInfo.systemUptime - remoteClock.at : 0
         let time = remoteClock.time + elapsed
         return duration > 0 ? min(time, duration) : time
@@ -175,8 +175,53 @@ final class PlayerModel {
 
     // MARK: Controls
 
+    // MARK: Lyrics only
+
+    /// A song Spotify plays itself because there is no karaoke version of it: only its lyrics are shown here, following
+    /// Spotify's position. Nothing plays here.
+    private(set) var lyricsOnly = false
+    /// Play, pause or a seek asked for while Spotify plays the song.
+    @ObservationIgnored var onLyricsOnlyControl: ((Control) -> Void)?
+
+    func showLyricsOnly(for song: SpotifyTrack, artwork: URL?, using client: APIClient?) {
+        loadTask?.cancel()
+        stems.stop()
+        cancelPreloads()
+        lyricsOnly = true
+        waitingForProcessing = false
+        let entry = Track(id: "spotify-lyrics:\(song.id)", name: song.name, artists: song.artist.isEmpty ? [] : [Artist(name: song.artist)],
+                          album: artwork.map { Album(name: song.album ?? "", images: [CoverImage(url: $0.absoluteString)]) },
+                          durationMs: song.duration.map { Int($0 * 1000) })
+        track = entry
+        self.client = client
+        isPlaying = false
+        duration = song.duration ?? 0
+        trackDelay = 0
+        confidence = nil
+        lyrics = .loading
+        status = .ready
+        remoteClock = (0, ProcessInfo.processInfo.systemUptime)
+        guard let client else { lyrics = .missing; return }
+        loadTask = Task { [weak self] in
+            let found = try? await client.lookupLyrics(for: song)
+            guard let self, !Task.isCancelled, self.track?.id == entry.id else { return }
+            confidence = found?.confidence
+            if let lines = found?.lyrics, !lines.isEmpty { lyrics = .synced(lines) } else { lyrics = .missing }
+        }
+    }
+
+    /// Where Spotify is in the song, as it last said: the lyrics follow it, moving on by this Mac's clock until the next report.
+    func updateLyricsClock(position: Double, playing: Bool) {
+        guard lyricsOnly else { return }
+        let jumped = abs(position - currentTime) > 1.5
+        remoteClock = (position, ProcessInfo.processInfo.systemUptime)
+        if jumped { seekCount += 1 }
+        isPlaying = playing
+    }
+
     /// Loads `track` and, with `autoplay`, starts it.
     func play(_ track: Track, using client: APIClient?, autoplay: Bool = true) {
+        lyricsOnly = false
         guard let client else { status = .failed(tr("The server address is not valid.")); return }
         setFollower(false)
         if track.isSameEntry(as: self.track), case .ready = status {
@@ -250,6 +295,13 @@ final class PlayerModel {
 
     /// Does `control` here, or (following a room) asks the room's owner to. Nothing is passed on when it came from the room.
     func perform(_ control: Control, fromRemote: Bool = false) {
+        if lyricsOnly {
+            // Spotify plays the song: play, pause and seeking are Spotify's to do
+            switch control {
+            case .play, .pause, .seek: onLyricsOnlyControl?(control); return
+            default: break
+            }
+        }
         DebugLog.write("perform \(control) fromRemote=\(fromRemote) follower=\(isFollower) status=\(status) playing=\(isPlaying)")
         // The level it goes to, not "flip": devices that disagree about the level still end up together.
         if case .toggleVocal = control { perform(.guideLevel(fullVocal ? 0 : 1), fromRemote: fromRemote); return }
@@ -303,6 +355,7 @@ final class PlayerModel {
     func setFollower(_ on: Bool) {
         guard on != isFollower else { return }
         DebugLog.write("setFollower(\(on))")
+        lyricsOnly = false
         isFollower = on
         waitingForProcessing = false
         processingFinishedDuringLoad = false
@@ -366,6 +419,7 @@ final class PlayerModel {
 
     /// Show the lyrics `seconds` earlier (negative: later), and save it for everyone who sings this song.
     func setAhead(_ seconds: Double) {
+        if lyricsOnly { trackDelay = -LyricsSync.clampedAhead(seconds); return } // for this song only, here: it has no id of ours
         guard let track, let client else { return }
         trackDelay = -LyricsSync.clampedAhead(seconds)
         remember(Keys.songDelays, track.id, trackDelay)
@@ -398,6 +452,7 @@ final class PlayerModel {
     }
 
     func stop() {
+        lyricsOnly = false
         loadTask?.cancel()
         waitingForProcessing = false
         processingFinishedDuringLoad = false

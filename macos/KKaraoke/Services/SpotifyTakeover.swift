@@ -165,6 +165,8 @@ final class SpotifyTakeover {
     self.room = room
     clientProvider = client
     room.nextOverride = { [weak self] _ in self?.skip() ?? false }
+    player.onLyricsOnlyControl = { [weak self] control in self?.lyricsOnlyControl(control) }
+    room.onSongProgress = { [weak self] id, status, progress in self?.songProgress(id, status, progress) }
     if isEnabled { start(userStarted: false) } else { restoreVolume() } // a crash while singing would have left Spotify silent
   }
 
@@ -291,6 +293,7 @@ final class SpotifyTakeover {
     guard askedAt > lastCommandAt, isEnabled else { return }
     lastPlayback = playback
     guard let playback else { return }
+    if let player, player.lyricsOnly, playback.track == spotifyTrack { player.updateLyricsClock(position: playback.position, playing: playback.isPlaying) }
     // The queue is read as soon as Spotify is on a song (playing or not), and again when the song changes
     if let id = playback.track?.id, id != queueFor {
       queueFor = id
@@ -392,26 +395,39 @@ final class SpotifyTakeover {
         } catch { failure = error.localizedDescription }
       }
       guard !Task.isCancelled, spotifyTrack == track else { return } // the person moved on while this was looked up
-      do { try await hold.value } catch {
-        status = .problem(error.localizedDescription)
-        now = Now(spotify: track, match: nil, stage: .failed, artwork: artwork)
-        return
+      let ready = found?.ready == true && found?.track != nil
+      if !ready {
+        // what comes next lets Spotify play, which has to wait until it has been held
+        do { try await hold.value } catch {
+          status = .problem(error.localizedDescription)
+          now = Now(spotify: track, match: nil, stage: .failed, artwork: artwork)
+          return
+        }
+        guard !Task.isCancelled, spotifyTrack == track else { return }
       }
-      guard !Task.isCancelled, spotifyTrack == track else { return }
       if let match = found, let song = match.track, match.ready {
+        // Ours starts at once: the silencing of Spotify goes on beside it instead of being waited for
         readyMatches[track.id] = match
         now = Now(spotify: track, match: song, stage: .singing, artwork: artwork)
         status = .singing(song.name)
         room?.setSpotifySong(song)
+        do { try await hold.value } catch {
+          guard !Task.isCancelled, spotifyTrack == track else { return }
+          room?.setSpotifySong(nil) // Spotify could not be silenced: both would play
+          status = .problem(error.localizedDescription)
+          now = Now(spotify: track, match: nil, stage: .failed, artwork: artwork)
+        }
       } else if let song = found?.track {
         now = Now(spotify: track, match: song, stage: .preparing, artwork: artwork)
         status = .spotifyPlays(tr("Preparing the karaoke version of \(track.name). Spotify plays it meanwhile."))
         letSpotifyPlay()
+        showLyrics(of: track, artwork: artwork)
         watchReadiness(of: track, song: song, artwork: artwork)
       } else {
         now = Now(spotify: track, match: nil, stage: failure == nil ? .missing : .failed, artwork: artwork)
         status = .spotifyPlays(failure ?? tr("No karaoke version found for \(track.name)."))
         letSpotifyPlay()
+        showLyrics(of: track, artwork: artwork)
         if failure != nil { retryLookup(of: track, artwork: artwork) }
       }
     }
@@ -456,6 +472,17 @@ final class SpotifyTakeover {
     now = Now(spotify: track, match: song, stage: .singing, artwork: artwork)
     status = .singing(song.name)
     room?.setSpotifySong(song, at: position + 0.3)
+  }
+
+  /// A queued song's preparation moved on (the server says so for any song it works on): its row shows it.
+  private func songProgress(_ id: String, _ status: String, _ progress: Double?) {
+    guard let index = ahead.firstIndex(where: { $0.match?.id == id }) else { return }
+    if status == "ready" {
+      refreshAhead() // checked again, and its audio fetched ahead
+    } else {
+      ahead[index].match?.status = status
+      ahead[index].match?.progress = progress
+    }
   }
 
   /// Reads what Spotify has queued (once the Web API is connected), looks up the first few songs and starts preparing the
@@ -552,11 +579,13 @@ final class SpotifyTakeover {
   /// say) can only be paused, which is quiet all the same.
   private func holdSpotify(pause: Bool = true) async throws {
     try await control {
-      let volume = (try? await web.playback())?.volume ?? lastPlayback?.volume
-      guard let volume else { try await web.pause(); return }
+      // What the last poll saw: no round trip of its own, and the volume and the pause go out together
+      let seen = lastPlayback
+      guard let volume = seen?.volume else { try await web.pause(); return }
       if defaults.object(forKey: Keys.volume) == nil { defaults.set(volume > 0 ? volume : 60, forKey: Keys.volume) }
-      try await web.setVolume(0)
-      if pause { try await web.pause() }
+      async let silenced: Void = web.setVolume(0)
+      if pause, seen?.isPlaying != false { try await web.pause() }
+      try await silenced
     }
   }
 
@@ -581,6 +610,24 @@ final class SpotifyTakeover {
       send { try await $0.play() } // Spotify has nothing: what it starts is picked up by the next poll
       pollSoon = true
     }
+  }
+
+  /// Spotify plays this song itself: its lyrics are shown here meanwhile, moving with Spotify's position.
+  private func showLyrics(of track: SpotifyTrack, artwork: URL?) {
+    guard let player else { return }
+    player.showLyricsOnly(for: track, artwork: artwork, using: clientProvider?())
+    if let playback = lastPlayback, playback.track == track { player.updateLyricsClock(position: playback.position, playing: playback.isPlaying) }
+  }
+
+  /// Play, pause or a seek asked for here while Spotify plays the song: Spotify does it.
+  private func lyricsOnlyControl(_ control: PlayerModel.Control) {
+    switch control {
+    case .play: send { try await $0.play() }
+    case .pause: send { try await $0.pause() }
+    case .seek(let seconds): send { try await $0.seek(to: seconds) }
+    default: break
+    }
+    pollSoon = true
   }
 
   /// No karaoke version: Spotify plays this one itself.

@@ -33,6 +33,7 @@ import { Input } from 'src/components/ui/input';
 import { EditorRowsSkeleton } from 'src/components/AdminSkeleton';
 import { Tooltip } from 'src/components/ui/tooltip';
 import { useT, type TranslationKey } from 'src/i18n';
+import { useDebouncedCallback } from 'src/hooks/debounce';
 import { cn } from 'src/lib/utils';
 import { Track } from 'src/models/spotify';
 import { api } from 'src/utils/api';
@@ -118,8 +119,31 @@ export default function LyricsEditor({
   };
   // The delay singers set for the song. Applying it moves every line; saving then resets it, so it is not counted twice.
   const [delay, setDelay] = useState(delayProp);
-  useEffect(() => setDelay(delayProp), [delayProp, track.id]);
+  // Changing the delay here is saved as it is changed, like nudging it on the lyrics screen: it is not part of Save.
+  const delayEdited = useRef(false);
+  useEffect(() => {
+    if (!delayEdited.current) setDelay(delayProp);
+  }, [delayProp, track.id]);
+  const delayReport = useRef<{ changed?: () => void; fail: () => void }>({ fail: () => {} });
+  const persistDelay = useDebouncedCallback(async (id: string, value: number) => {
+    try {
+      await api.post('lyrics/delay', { id, delay: value });
+      delayReport.current.changed?.();
+    } catch {
+      delayReport.current.fail();
+    } finally {
+      delayEdited.current = false;
+    }
+  }, 500);
+  const changeDelay = (value: number) => {
+    const next = Math.round(Math.max(-30, Math.min(30, value)) * 10) / 10;
+    delayEdited.current = true;
+    setDelay(next);
+    persistDelay(track.id, next);
+  };
   const [appliedFrom, setAppliedFrom] = useState<string | null>(null);
+  // What the lyrics screens add to every line's time, as far as these rows still lack it: none once applied here.
+  const followRef = useRef(0);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   // The sheet in the editor was picked from the candidates list: a save records where it came from.
@@ -209,7 +233,11 @@ export default function LyricsEditor({
   // Applied, and not undone since: what is shown still has the delay in it.
   const delayApplied = appliedFrom !== null && serialized !== appliedFrom;
   const issues = useMemo(() => problems(current.rows), [current.rows]);
-  const active = useMemo(() => activeIndex(rows, progress), [rows, progress]);
+  // The lyrics screens show a line at its time plus the delay, so that is when the editor lights it, too.
+  const following = delayApplied ? 0 : delay;
+  followRef.current = following;
+  delayReport.current = { changed: onChanged, fail: () => say('error', t('editor.delay.failed')) };
+  const active = useMemo(() => activeIndex(rows, progress - following), [rows, progress, following]);
   const untimedOnly = rows.length > 0 && rows.every((r) => r.time === null);
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
@@ -327,7 +355,7 @@ export default function LyricsEditor({
     (index: number) => {
       const row = rowsRef.current[index];
       if (!row) return;
-      const now = playerRef?.current?.getTime() ?? progressRef.current;
+      const now = (playerRef?.current?.getTime() ?? progressRef.current) - followRef.current;
       commit((r) => setTime(r, index, now));
       setSelected(Math.min(index + 1, rowsRef.current.length - 1));
     },
@@ -352,7 +380,7 @@ export default function LyricsEditor({
       playFrom: (i) => {
         const time = rowsRef.current[i]?.time;
         if (time === null || time === undefined) return;
-        playerRef?.current?.seek(Math.max(0, time - 0.5));
+        playerRef?.current?.seek(Math.max(0, time + followRef.current - 0.5));
         playerRef?.current?.play();
       },
       insertAbove: (i) => {
@@ -373,9 +401,9 @@ export default function LyricsEditor({
       },
       setWords: (i, words) => commit((r) => setWords(r, i, words), `words-${rowsRef.current[i]?.id}`),
       renameWord: (i, k, text) => commit((r) => renameWordInRow(r, i, k, text)),
-      now: () => playerRef?.current?.getTime() ?? progressRef.current,
+      now: () => (playerRef?.current?.getTime() ?? progressRef.current) - followRef.current,
       playAt: (time) => {
-        playerRef?.current?.seek(time);
+        playerRef?.current?.seek(Math.max(0, time + followRef.current));
         playerRef?.current?.play();
       },
       focusNext: (i) => {
@@ -391,7 +419,7 @@ export default function LyricsEditor({
         }
       },
       stampWord: (i, k) => {
-        const now = playerRef?.current?.getTime() ?? progressRef.current;
+        const now = (playerRef?.current?.getTime() ?? progressRef.current) - followRef.current;
         commit((r) => stampWord(r, i, k, now - TAP_LATENCY_S));
         setAlignKnown(true);
         // Straight on to the next word, wherever it is, ready for the next Enter.
@@ -749,6 +777,19 @@ export default function LyricsEditor({
                 {t('common.apply')}
               </Button>
             </div>
+            <div className="flex items-center gap-1" role="group" aria-label={t('editor.delay.label')}>
+              <Tooltip title={t('editor.delay.fieldTip')} side="bottom">
+                <span className="mr-1 text-sm text-muted-foreground">{t('editor.delay.label')}</span>
+              </Tooltip>
+              <IconButton size="small" aria-label="−0.1" disabled={delayApplied} onClick={() => changeDelay(delay - 0.1)}><Minus className="size-4" /></IconButton>
+              <Input
+                type="number" step="0.1" value={delay} disabled={delayApplied}
+                onChange={(e) => changeDelay(Number(e.target.value))}
+                className="h-8 w-20 px-2 text-center tabular-nums" aria-label={t('editor.delay.label')}
+              />
+              <IconButton size="small" aria-label="+0.1" disabled={delayApplied} onClick={() => changeDelay(delay + 0.1)}><Plus className="size-4" /></IconButton>
+              <span className="text-sm text-muted-foreground">s</span>
+            </div>
             {Math.abs(delay) >= 0.05 && (delayApplied ? (
               <span className="text-sm text-amber-600 dark:text-amber-400">{t('editor.delay.pending')}</span>
             ) : (
@@ -830,7 +871,7 @@ export default function LyricsEditor({
             onMouseDown={() => listRef.current?.focus({ preventScroll: true })}
           >
             {rows.map((row, i) => (
-              <LineRow key={row.id} showSinger={showSinger} row={row} index={i} active={i === active} activeWord={i === active ? activeWord(row, progress) : undefined} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} found={foundByRow.get(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
+              <LineRow key={row.id} showSinger={showSinger} row={row} index={i} active={i === active} activeWord={i === active ? activeWord(row, progress - following) : undefined} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} found={foundByRow.get(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
             ))}
             <div className="p-2">
               <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => actions.insertBelow(rows.length - 1)}>

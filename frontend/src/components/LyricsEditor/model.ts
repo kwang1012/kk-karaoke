@@ -412,10 +412,27 @@ export function pasteLines(rows: Row[], i: number, start: number, end: number, p
   return { rows: [...rows.slice(0, i), head, ...tail, ...rows.slice(i + 1)], focus: tail[tail.length - 1].id };
 }
 
+/**
+ * Every line's text through `fn` (a script conversion, say). A line whose words still add up to its text keeps
+ * them: the converted line is cut back into words of the same lengths, so their timing stays. Only a line the
+ * conversion made a different length (or whose words had drifted from its text) loses them.
+ */
 export const mapText = (rows: Row[], fn: (text: string) => string): Row[] =>
   rows.map((r) => {
     const text = fn(r.text);
-    return text === r.text ? r : { ...forgetAlignment(r), text };
+    if (text === r.text) return r;
+    const chars = [...text];
+    const words = r.words;
+    if (words?.length && words.map((w) => w.text).join('') === r.text && chars.length === [...r.text].length) {
+      let at = 0;
+      return { ...r, text, words: words.map((w) => {
+        const length = [...w.text].length;
+        const piece = chars.slice(at, at + length).join('');
+        at += length;
+        return { ...w, text: piece };
+      }) };
+    }
+    return { ...forgetAlignment(r), text };
   });
 
 /** Same lines, same times: used to tell whether anything was changed. */

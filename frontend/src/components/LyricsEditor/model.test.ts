@@ -339,3 +339,16 @@ test('the word being sung is the one whose time it is, and it lingers a moment a
   assert.equal(activeWord(row, 3.2), 2);
   assert.equal(activeWord({ id: 2, time: 1, text: 'x' }, 1.2), undefined); // a line without word times
 });
+
+test('converting the script keeps every word and its timing', () => {
+  const row = { ...newRow('我爱你', 1), words: [{ start: 1, end: 1.5, text: '我' }, { start: 1.5, end: 2, text: '爱你' }] };
+  const [out] = mapText([row], (t) => t.replace('爱', '愛'));
+  assert.equal(out.text, '我愛你');
+  assert.deepEqual(out.words, [{ start: 1, end: 1.5, text: '我' }, { start: 1.5, end: 2, text: '愛你' }]);
+});
+
+test('a conversion that changes the length drops the words, which no longer fit', () => {
+  const row = { ...newRow('我爱你', 1), words: [{ start: 1, end: 2, text: '我爱你' }] };
+  const [out] = mapText([row], (t) => t.replace('爱', '愛愛'));
+  assert.equal(out.words, undefined);
+});

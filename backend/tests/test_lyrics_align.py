@@ -62,6 +62,7 @@ class NoRedis:
 
 @pytest.fixture
 def client(env, monkeypatch):
+    monkeypatch.setattr("auth.AUTH_REQUIRED", False)  # sign-in is its own test (test_lyrics_admin); here everyone is the local admin
     monkeypatch.setattr(route, "RedisQueueInterface", NoRedis)
     monkeypatch.setattr(route, "get_db", lambda: None)
     return TestClient(main.app)  # no `with`: the startup tasks (R2 sync, resume) must not run

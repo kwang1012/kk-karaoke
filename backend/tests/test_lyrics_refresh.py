@@ -27,7 +27,8 @@ def env(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client(env):
+def client(env, monkeypatch):
+    monkeypatch.setattr("auth.AUTH_REQUIRED", False)  # sign-in is its own test (test_lyrics_admin); here everyone is the local admin
     return TestClient(main.app)  # no `with`: the startup tasks (R2 sync, resume) must not run
 
 

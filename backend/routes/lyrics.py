@@ -6,7 +6,7 @@ from typing import Optional, Union
 import hashlib
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
-from auth import require_host
+from auth import require_admin, require_host
 from models.track import LyricsDelay
 from models.requests import AlignRequest, ReportRequest, UpdateLyricsRequest
 from managers import r2
@@ -171,7 +171,7 @@ def lyrics_info(track_id: str):
 
 
 @router.post("/{track_id}/refresh")
-def refresh_lyrics(track_id: str, force: bool = False):
+def refresh_lyrics(track_id: str, force: bool = False, _admin: dict = Depends(require_admin)):
     """
     Look for a track's lyrics again, on the worker (a transcript can take a minute). Hand edits are
     not thrown away unless the caller says so.
@@ -186,7 +186,7 @@ def refresh_lyrics(track_id: str, force: bool = False):
 
 
 @router.post("/{track_id}/candidates")
-def find_candidates(track_id: str):
+def find_candidates(track_id: str, _admin: dict = Depends(require_admin)):
     """Look for every lyric sheet that could be this track's, on the worker. Nothing is saved or replaced."""
     if library.load_track(track_id) is None:
         return JSONResponse(status_code=404, content={"error": "Unknown track"})
@@ -195,7 +195,7 @@ def find_candidates(track_id: str):
 
 
 @router.post("/{track_id}/align")
-def align_lyrics(track_id: str, data: AlignRequest):
+def align_lyrics(track_id: str, data: AlignRequest, _admin: dict = Depends(require_admin)):
     """
     Propose times for the lines in the request (the editor's, saved or not) from the track's vocals,
     on the worker (the first time it has to listen to the whole song). Nothing saved is touched:
@@ -335,7 +335,7 @@ def get_plain_lyrics(track_id: str):
 
 
 @router.post("/{track_id}/update")
-def update_lyrics(track_id: str, data: UpdateLyricsRequest):
+def update_lyrics(track_id: str, data: UpdateLyricsRequest, _admin: dict = Depends(require_admin)):
     # Validate rich rows against the actual sheet before publishing any files.
     if data.lines is not None:
         from services.lyrics_sources import parse_lrc

@@ -564,7 +564,7 @@ export default function LyricsEditor({
         </div>
       </div>
 
-      {info && <Provenance info={shownInfo(info, origin)} dirty={dirty && !origin} untimedOnly={untimedOnly} />}
+      {info && <Provenance info={shownInfo(info, origin)} untimedOnly={untimedOnly} />}
       {note && <p role="status" className={cn('text-sm', noteTone[note.kind])}>{note.text}</p>}
       {untimedOnly && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">{t('editor.untimedBanner')}</p>}
 

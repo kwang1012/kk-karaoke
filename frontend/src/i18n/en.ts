@@ -383,7 +383,6 @@ export const en = {
   'editor.audio.mismatch': 'The lines do not line up with the singing',
   'editor.editedByYou': 'Edited by you',
   'editor.words': 'Word-by-word timing ({source})',
-  'editor.wordsLost': 'Lines whose text you change lose their word-by-word timing; the other lines keep theirs. To fix just one word and keep the timing, edit it in the word panel.',
   'editor.word.toggle': 'Edit word timing',
   'editor.word.hint': 'Each word\'s text, start and end. Fix a word\'s spelling here to keep its timing (typing a space splits it in two); type a time, nudge by 0.05 s, or set a word to the current playback time.',
   'editor.word.text': 'Word text',

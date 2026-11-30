@@ -22,7 +22,7 @@ function Chip({ tone, icon, children }: { tone: 'good' | 'warn' | 'muted'; icon:
 const SOURCES = ['ytmusic', 'lrclib', 'netease', 'qq', 'kugou', 'kuwo', 'spicy', 'binimum', 'unison', 'ovh', 'whisper', 'aligned'];
 
 /** Where the lyrics came from and how far to trust them, in a line of chips, with notes below. */
-export default function Provenance({ info, dirty, untimedOnly }: { info: LyricsInfo; dirty: boolean; untimedOnly: boolean }) {
+export default function Provenance({ info, untimedOnly }: { info: LyricsInfo; untimedOnly: boolean }) {
   const t = useT();
   const source = info.source && SOURCES.includes(info.source) ? t(`editor.source.${info.source}` as TranslationKey) : info.source ? t('editor.source.unknown') : null;
   const confidence = info.confidence;
@@ -56,11 +56,10 @@ export default function Provenance({ info, dirty, untimedOnly }: { info: LyricsI
           <Chip tone="warn" icon={<CircleHelp />}>{t('editor.guessedLines', { count: info.aligned.guessed })}</Chip>
         )}
       </div>
-      {(whisper || info.notes.length > 0 || (info.hasWords && dirty)) && (
+      {(whisper || info.notes.length > 0) && (
         <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
           {whisper && <li>{t('editor.whisperNote')}</li>}
           {info.notes.filter((n) => !n.startsWith('Timed by ') && (!whisper || !n.startsWith('No provider'))).map((n) => <li key={n}>{n}</li>)}
-          {info.hasWords && dirty && <li className="text-amber-700 dark:text-amber-400">{t('editor.wordsLost')}</li>}
         </ul>
       )}
     </div>

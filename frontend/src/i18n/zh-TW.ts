@@ -373,7 +373,6 @@ export const zhTW: Record<TranslationKey, string> = {
   'editor.audio.mismatch': '歌詞與演唱對不上',
   'editor.editedByYou': '已手動編輯',
   'editor.words': '逐字時間軸（{source}）',
-  'editor.wordsLost': '你修改過文字的行會失去逐字計時，其他行會保留。若只想修正一個字並保留計時，請在逐字面板中修改。',
   'editor.word.toggle': '編輯逐字計時',
   'editor.word.hint': '每個字的文字、開始與結束時間。在這裡修正文字可保留計時（輸入空格會把字拆成兩個）；也可直接輸入時間、以 0.05 秒微調，或把字移到目前播放時間。',
   'editor.word.text': '字的文字',

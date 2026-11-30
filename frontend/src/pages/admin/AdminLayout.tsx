@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Flag, HardDrive, Menu, Music2, PanelLeftClose, PanelLeftOpen, TextCursorInput, UserRoundPlus, Users } from 'lucide-react';
+import { Activity, Flag, HardDrive, Menu, Music2, PanelLeftClose, PanelLeftOpen, TextCursorInput, UserRoundPlus, Users, X } from 'lucide-react';
 import { Link, matchPath, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import Logo from 'src/components/Logo';
 import { Button, IconButton } from 'src/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from 'src/components/ui/dialog';
 import { Tooltip } from 'src/components/ui/tooltip';
+import { admin } from 'src/apis/admin';
 import { registration } from 'src/apis/registration';
 import { useBreakpointDown } from 'src/hooks/media';
 import { useT } from 'src/i18n';
@@ -43,6 +44,35 @@ export default function AdminLayout() {
     queryFn: ({ signal }) => registration.requests('pending', 0, signal),
     refetchInterval: 30000, refetchOnWindowFocus: true, retry: false,
   });
+  // The same list the Reports page shows, so the badge and the page share one request.
+  const reports = useQuery({
+    queryKey: ['lyrics-reports'],
+    queryFn: ({ signal }) => admin.lyricsReports(signal),
+    refetchInterval: 30000, refetchOnWindowFocus: true, retry: false,
+  });
+  // A report that arrives while the admin is somewhere else gets a toast; what was there on arrival does not.
+  const knownReports = useRef<Map<string, number> | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
+  useEffect(() => {
+    if (!reports.data) return;
+    const before = knownReports.current;
+    knownReports.current = new Map(reports.data.map((r) => [r.trackId, r.lastReported]));
+    if (!before) return;
+    const fresh = reports.data.filter((r) => (before.get(r.trackId) ?? 0) < r.lastReported);
+    if (fresh.length === 0) return;
+    const text = fresh.length === 1
+      ? tRef.current('admin.reports.toast', { name: fresh[0].name ?? fresh[0].trackId })
+      : tRef.current('admin.reports.toastMany', { count: fresh.length });
+    if (!document.hasFocus()) window.kkaraoke?.notify(tRef.current('admin.reports.title'), text);
+    if (!window.location.pathname.startsWith('/admin/reports')) setToast({ id: Date.now(), text });
+  }, [reports.data]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 10000);
+    return () => clearTimeout(timer);
+  }, [toast]);
   const current = GROUPS.flatMap((group) => [...group.items]).find((item) =>
     matchPath({ path: item.to, end: item.end }, pathname)
   );
@@ -73,7 +103,7 @@ export default function AdminLayout() {
           <div className="space-y-1">
             {group.items.map(({ to, end, label, icon: Icon }) => {
               const isActive = !!matchPath({ path: to, end }, pathname);
-              const count = to === '/admin/requests' ? requests.data?.pendingCount ?? 0 : 0;
+              const count = to === '/admin/requests' ? requests.data?.pendingCount ?? 0 : to === '/admin/reports' ? reports.data?.length ?? 0 : 0;
               const title = count > 0 ? `${t(label)} · ${t('admin.nav.pending', { count })}` : t(label);
               return (
                 <Tooltip key={to} title={title} side="right">
@@ -127,6 +157,17 @@ export default function AdminLayout() {
           <main ref={contentRef} className={cn('min-h-0 min-w-0 flex-1', workspace ? 'overflow-hidden' : 'overflow-y-auto')}><Outlet /></main>
         </div>
       </div>
+
+      {toast && (
+        <div role="status" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-start gap-3 rounded-xl border bg-card p-3 shadow-lg">
+          <Flag aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm break-words">{toast.text}</p>
+            <Link to="/admin/reports" onClick={() => setToast(null)} className="text-sm font-medium text-primary hover:underline">{t('admin.reports.view')}</Link>
+          </div>
+          <IconButton size="small" aria-label={t('admin.reports.toastClose')} onClick={() => setToast(null)}><X className="size-4" /></IconButton>
+        </div>
+      )}
 
       {mobile && (
         <DialogContent aria-describedby={undefined} className="top-0 left-0 h-dvh max-h-none w-64 max-w-[calc(100%-2rem)] translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0 data-[state=open]:slide-in-from-left data-[state=open]:zoom-in-100 data-[state=closed]:slide-out-to-left data-[state=closed]:zoom-out-100">

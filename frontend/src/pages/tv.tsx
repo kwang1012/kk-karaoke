@@ -201,7 +201,7 @@ export default function TvView() {
 
   // Observe applied settings so phone controls get the same feedback as TV keys.
   // Keep a baseline on mount and when the song changes, rather than flashing saved sync offsets.
-  const { volume, guideLevel, semitone, vocalOn } = p;
+  const { volume, guideLevel, semitone, fullVocal: vocalOn } = p;
   const trackId = currentTrack?.id;
   const previousRequest = useRef(p.playRequested);
   const pendingPlaybackFeedback = useRef<boolean | null>(null);
@@ -226,14 +226,13 @@ export default function TvView() {
       const Icon = volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
       showFlash(<Icon className="size-full" />, `${t('remote.volume')} ${Math.round(volume * 100)}%`);
     }
-    if (guideLevel !== previous.guideLevel) {
+    if (vocalOn !== previous.vocalOn) {
+      showFlash(vocalOn ? <Mic className="size-full" /> : <MicOff className="size-full" />, t(vocalOn ? 'remote.vocals' : 'remote.karaoke'));
+    } else if (guideLevel !== previous.guideLevel) {
       showFlash(<Mic className="size-full" />, `${t('player.guide')} ${Math.round(guideLevel * 100)}%`);
     }
     if (semitone !== previous.semitone) {
       showFlash(<Music2 className="size-full" />, `${t('remote.key')} ${semitone > 0 ? '+' : ''}${semitone}`);
-    }
-    if (vocalOn !== previous.vocalOn) {
-      showFlash(vocalOn ? <Mic className="size-full" /> : <MicOff className="size-full" />, t(vocalOn ? 'remote.vocals' : 'remote.karaoke'));
     }
     if (showVideo !== previous.showVideo) {
       showFlash(showVideo ? <Video className="size-full" /> : <VideoOff className="size-full" />, t(showVideo ? 'tv.videoOn' : 'tv.videoOff'));

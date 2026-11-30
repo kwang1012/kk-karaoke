@@ -58,8 +58,7 @@ def _state_patch(room_id: str, message: dict) -> dict | None:
         return {"showMelody": bool(data["value"])}
     if op == "toggleVocal":
         state = interface.get_jam_state(room_id)
-        enabled = not (state.vocal_on or state.guide_level >= 1)
-        return {"vocalOn": enabled, **({"guideLevel": 0} if not enabled and state.guide_level >= 1 else {})}
+        return {"guideLevel": 0 if state.guide_level >= 1 else 1}
     return None
 
 

@@ -247,23 +247,23 @@ struct PlayerControlTests {
         player.applyRemote(time: 190, playing: true)
         #expect(player.isPlaying)
         #expect(player.currentTime >= 190 && player.currentTime <= 200)
-        player.applyRemote(volume: 0.4, vocalOn: true, guideLevel: 0.7)
-        #expect(player.masterVolume == 0.4 && player.vocalOn && player.vocalVolume == 0.7)
+        player.applyRemote(volume: 0.4, guideLevel: 0.7)
+        #expect(player.masterVolume == 0.4 && player.vocalVolume == 0.7)
     }
 
-    @Test func aFullGuideMixCannotDefeatTheKaraokeToggle() {
+    @Test func theVocalToggleFlipsBetweenKaraokeAndTheFullVocal() {
         let player = PlayerModel()
         player.setFollower(true)
-        player.applyRemote(vocalOn: false, guideLevel: 1)
+        player.applyRemote(guideLevel: 1)
         player.setFollower(false)
         var sent: [PlayerModel.Control] = []
         player.onControl = { sent.append($0) }
         #expect(player.fullVocal)
         player.perform(.toggleVocal, fromRemote: true)
-        #expect(!player.vocalOn && player.vocalVolume == 0 && !player.fullVocal)
+        #expect(player.vocalVolume == 0 && !player.fullVocal)
         #expect(sent.isEmpty)
         player.perform(.toggleVocal, fromRemote: true)
-        #expect(player.vocalOn && player.fullVocal)
+        #expect(player.vocalVolume == 1 && player.fullVocal)
         player.perform(.toggleVocal, fromRemote: true)
         #expect(!player.fullVocal && player.vocalVolume == 0)
         #expect(sent.isEmpty)
@@ -272,13 +272,13 @@ struct PlayerControlTests {
     @Test func aFollowerSendsTheVocalToggleToTheOwnerWithoutChangingItsGuideLocally() {
         let player = PlayerModel()
         player.setFollower(true)
-        player.applyRemote(vocalOn: false, guideLevel: 1)
+        player.applyRemote(guideLevel: 1)
         var sent: [PlayerModel.Control] = []
         player.onControl = { sent.append($0) }
         player.perform(.toggleVocal)
         #expect(sent == [.toggleVocal])
-        #expect(player.vocalVolume == 1 && !player.vocalOn)
-        player.applyRemote(vocalOn: false, guideLevel: 0)
+        #expect(player.vocalVolume == 1)
+        player.applyRemote(guideLevel: 0)
         #expect(!player.fullVocal)
     }
 

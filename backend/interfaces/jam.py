@@ -36,9 +36,10 @@ class RedisJamInterface:
             key = RedisKeys.jam(jam_id)
             raw_items = self.redis.hgetall(key).items()  # type: ignore
             if raw_items:
-                self.states[jam_id] = JamState(
-                    **{k: json.loads(v) for k, v in raw_items}
-                )
+                stored = {k: json.loads(v) for k, v in raw_items}
+                if stored.pop("vocal_on", False):  # saved before the toggle became guide level 1
+                    stored["guide_level"] = 1
+                self.states[jam_id] = JamState(**stored)
             else:
                 self.states[jam_id] = JamState(id=jam_id)
         return self.states[jam_id]
@@ -56,7 +57,9 @@ class RedisJamInterface:
         state.currentTime = jam_state.get("currentTime", state.currentTime)
         state.playing = jam_state.get("playing", state.playing)
         state.volume = jam_state.get("volume", state.volume)
-        state.vocal_on = jam_state.get("vocalOn", state.vocal_on)
+        # `vocalOn` is what older clients still send: the same as a full guide level.
+        if "vocalOn" in jam_state and "guideLevel" not in jam_state:
+            state.guide_level = 1 if jam_state["vocalOn"] else 0
         state.guide_level = jam_state.get("guideLevel", state.guide_level)
         state.show_video = jam_state.get("showVideo", state.show_video)
         state.show_melody = jam_state.get("showMelody", state.show_melody)

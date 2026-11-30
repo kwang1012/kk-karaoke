@@ -73,14 +73,11 @@ class PlayerController(private val context: Context) {
     var videoId by mutableStateOf<String?>(null); private set
     var error by mutableStateOf<String?>(null); private set
 
-    /** How loud the original singer is: 0 is a karaoke track, 1 is the original recording. */
-    var vocalOn by mutableStateOf(false); private set
-
-    /** How much of the original singer stays under the karaoke track when the original is not fully on. */
+    /** How loud the original singer is: 0 is a karaoke track, 1 is the original recording (as on the web and Mac). */
     var guideLevel by mutableStateOf(0.0); private set
 
-    /** What the singer's volume is now: all of it with the original on, else the guide level (as on the web and Mac). */
-    val vocal: Double get() = if (vocalOn) 1.0 else guideLevel
+    /** The original singer at full level, which the vocal toggle switches to and from. */
+    val fullVocal: Boolean get() = guideLevel >= 1.0
     var volume by mutableStateOf(1f); private set
 
     /** The key, in semitones: the whole song (singer and instrumental together) is shifted, at the same speed. */
@@ -96,11 +93,11 @@ class PlayerController(private val context: Context) {
     private val launchedAt = android.os.SystemClock.elapsedRealtime()
     private var lastSavedAt = 0L
 
-    private fun saveJam() = Remembered.saveJam(volume, vocalOn, guideLevel, semitone)
+    private fun saveJam() = Remembered.saveJam(volume, guideLevel, semitone)
 
     init {
         // the settings the person left, and (below) the song's place
-        volume = Remembered.volume(); vocalOn = Remembered.vocalOn(); guideLevel = Remembered.guide()
+        volume = Remembered.volume(); guideLevel = Remembered.guide()
         semitone = Remembered.semitone()
         if (semitone != 0) inst.playbackParameters = PlaybackParameters(1f, Math.pow(2.0, semitone / 12.0).toFloat())
         inst.addListener(object : Player.Listener {
@@ -148,7 +145,7 @@ class PlayerController(private val context: Context) {
 
     private fun applyVolumes() {
         inst.volume = volume
-        mixer.gain = vocal.toFloat()
+        mixer.gain = guideLevel.toFloat()
     }
 
     /** Loads [track] and, when [autoplay], starts it. */
@@ -265,15 +262,10 @@ class PlayerController(private val context: Context) {
         saveJam()
     }
 
-    /** The original recording's singer on (all of it) or off (back to the guide level). */
-    fun chooseVocalOn(enabled: Boolean) {
-        if (!enabled && guideLevel >= 1.0) guideLevel = 0.0 // otherwise turning it off would change nothing
-        vocalOn = enabled
-        applyVolumes()
-        saveJam()
-    }
+    /** The original singer all the way on, or off again (karaoke). */
+    fun toggleVocal() = chooseGuideLevel(if (fullVocal) 0.0 else 1.0)
 
-    /** How loud the quiet guide singer is. Instant: the singer is always in the mix. */
+    /** How loud the original singer is, 0 to 1. Instant: the singer is always in the mix. */
     fun chooseGuideLevel(level: Double) {
         guideLevel = level.coerceIn(0.0, 1.0)
         applyVolumes()

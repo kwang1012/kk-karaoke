@@ -118,7 +118,7 @@ struct RoomInfo: Decodable, Sendable {
     var currentTime: Double = 0
     var playing = false
     var volume: Double = 0.8
-    var vocalOn = false
+    /// 0 is karaoke, 1 the original vocal.
     var guideLevel: Double = 0
     var duration: Double = 0
     var queueIdx: Int?
@@ -133,8 +133,9 @@ struct RoomInfo: Decodable, Sendable {
         currentTime = try c.decodeIfPresent(Double.self, forKey: .currentTime) ?? 0
         playing = try c.decodeIfPresent(Bool.self, forKey: .playing) ?? false
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 0.8
-        vocalOn = try c.decodeIfPresent(Bool.self, forKey: .vocalOn) ?? false
-        guideLevel = try c.decodeIfPresent(Double.self, forKey: .guideLevel) ?? 0
+        // A server that predates the single guide level only has `vocalOn`.
+        let vocalOn = try c.decodeIfPresent(Bool.self, forKey: .vocalOn)
+        guideLevel = try c.decodeIfPresent(Double.self, forKey: .guideLevel) ?? (vocalOn == true ? 1 : 0)
         duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 0
         queueIdx = try c.decodeIfPresent(Int.self, forKey: .queueIdx)
         isOn = try c.decodeIfPresent(Bool.self, forKey: .isOn) ?? false

@@ -159,11 +159,12 @@ struct TVView: View {
     .onChange(of: player.masterVolume) { _, value in
       show(.init(icon: value <= 0 ? "volume-x" : "volume-2", title: "Volume", value: value, text: "\(Int((value * 100).rounded()))%"))
     }
-    .onChange(of: player.vocalVolume) { _, value in
-      show(.init(icon: "mic-vocal", title: "Guide vocal", value: value, text: "\(Int((value * 100).rounded()))%"))
-    }
-    .onChange(of: player.vocalOn) { _, on in
-      show(.init(icon: "mic-vocal", title: "Original vocal", value: nil, text: on ? "On" : "Off"))
+    .onChange(of: player.vocalVolume) { old, value in
+      if (old >= 1) != (value >= 1) {
+        show(.init(icon: "mic-vocal", title: "Original vocal", value: nil, text: value >= 1 ? "On" : "Off"))
+      } else {
+        show(.init(icon: "mic-vocal", title: "Guide vocal", value: value, text: "\(Int((value * 100).rounded()))%"))
+      }
     }
     .onChange(of: player.semitone) { _, key in
       show(.init(icon: "music", title: "Key", value: nil, text: key > 0 ? "+\(key)" : "\(key)"))
@@ -573,7 +574,7 @@ private struct ChangeNoticeView: View {
           Capsule().fill(.white).frame(width: unit * 12 * min(1, max(0, value)))
         }.frame(width: unit * 12, height: unit * 0.6)
       }
-      Text(notice.text).font(.system(size: unit * 1.6, weight: .bold)).monospacedDigit()
+      Text(LocalizedStringKey(notice.text)).font(.system(size: unit * 1.6, weight: .bold)).monospacedDigit()
     }
     .padding(.horizontal, unit * 1.6).padding(.vertical, unit * 0.9)
     .background(.black.opacity(0.7), in: Capsule())

@@ -11,6 +11,7 @@ private val zhTW = mapOf(
     "Keep the video" to "保留影片", "Sign out of this TV" to "登出此電視", "Join with your phone" to "用手機加入",
     "Account" to "帳號", "Signed in" to "已登入", "Not signed in" to "未登入", "Change" to "更改",
     "Find a song" to "找歌", "Nothing found" to "找不到", "Paused" to "已暫停",
+    "Guide vocal" to "導唱人聲", "Original vocal on" to "原唱人聲 開", "Original vocal off" to "原唱人聲 關",
     "Songs" to "歌曲", "Albums" to "專輯", "Playlists" to "播放清單", "Try again" to "再試一次",
 )
 

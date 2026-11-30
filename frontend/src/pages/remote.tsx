@@ -335,7 +335,7 @@ const SYNC_LIMIT = 30;
 function RemoteAdjustments() {
   const t = useT();
   const p = usePlayer();
-  const { vocalOn, guideLevel, semitone, hostPitchShift, volume } = p;
+  const { fullVocal, guideLevel, semitone, hostPitchShift, volume } = p;
   const { ahead, setAhead, approximate, videoId } = useLyricsOffset();
   const { showVideo, setShowVideo } = useVideoMode();
   const { showMelody, setShowMelody } = useSinging();
@@ -354,7 +354,7 @@ function RemoteAdjustments() {
           value={guideLevel}
           onChange={p.setGuideLevel}
           icon={<Mic className="size-4" />}
-          hint={vocalOn ? t('remote.guideOnly') : t('player.guideHint')}
+          hint={fullVocal ? t('remote.guideOnly') : t('player.guideHint')}
         />
       </div>
       <div className="grid grid-cols-2 gap-2">

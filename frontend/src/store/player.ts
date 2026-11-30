@@ -1,5 +1,5 @@
 import { spotifyFollowRuntime } from 'src/spotifyFollow';
-import { hasFullVocal, toggledVocalMode } from '../vocalMode';
+import { hasFullVocal, toggledGuideLevel } from '../vocalMode';
 import { create } from 'zustand';
 import { seekSync } from 'src/seekSync';
 
@@ -56,11 +56,8 @@ type PlayerStore = {
   hostShowMelody: boolean; // Whether the owner's screen draws the melody (known to guests only)
   setHostShowMelody: (showMelody: boolean) => void;
   setEnabledPitchShift: (enabled: boolean) => void; // Set pitch shift enabled state
-  guideLevel: number; // 0..1: how much of the original vocal stays audible in karaoke mode
+  guideLevel: number; // 0..1: how much of the original vocal is audible (0 = karaoke, 1 = original vocal)
   setGuideLevel: (level: number) => void;
-  vocalOn: boolean; // Set vocal on
-  setVocalOn: (enabled: boolean) => void; // Set vocal on state
-  toggleVocalOn: () => void; // Toggle vocal on state
   volume: number; // Volume level
   setVolume: (volume: number) => void; // Set volume level
   // lyrics context
@@ -140,9 +137,6 @@ export const usePlayerStore = create<PlayerStore>()(
       setHostShowVideo: (hostShowVideo: boolean) => set({ hostShowVideo }),
       guideLevel: 0,
       setGuideLevel: (guideLevel: number) => set({ guideLevel }),
-      vocalOn: false,
-      setVocalOn: (enabled: boolean) => set({ vocalOn: enabled }),
-      toggleVocalOn: () => set((state) => ({ vocalOn: !state.vocalOn })),
       volume: 0.8,
       setVolume: (volume: number) => set({ volume }),
       setEnabledPitchShift: (enabled: boolean) => set({ enabledPitchShift: enabled }),
@@ -309,18 +303,21 @@ export const usePlayerStore = create<PlayerStore>()(
     }),
     {
       name: 'player-storage', // unique name
-      version: 1,
+      version: 2,
       // Key shifting used to be opt-in; it is now on by default, so drop the old "off" that was only the default
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<PlayerStore>;
-        return version < 1 ? { ...state, enabledPitchShift: true } : state;
+        const migrated: Partial<PlayerStore> & { vocalOn?: boolean } = version < 1 ? { ...state, enabledPitchShift: true } : { ...state };
+        // The separate vocal toggle became guide level 1.
+        if (version < 2 && migrated.vocalOn) migrated.guideLevel = 1;
+        delete migrated.vocalOn;
+        return migrated as Partial<PlayerStore>;
       },
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         volume: state.volume,
         semitone: state.semitone,
         enabledPitchShift: state.enabledPitchShift,
-        vocalOn: state.vocalOn,
         guideLevel: state.guideLevel,
       }),
     }
@@ -335,10 +332,8 @@ export const usePlayer = () => {
     setPlaying,
     volume,
     setVolume,
-    vocalOn,
     guideLevel,
     setGuideLevel,
-    toggleVocalOn,
     semitone,
     setSemitone,
     setProgress,
@@ -419,7 +414,7 @@ export const usePlayer = () => {
     state.setPlayRequested(true);
     if (isOwner) {
       if (state.playbackReady && !state.loading) {
-        player.setVolume(state.volume, state.vocalOn ? state.volume : state.volume * state.guideLevel);
+        player.setVolume(state.volume, state.volume * state.guideLevel);
         player.play();
       }
       // A scheduled source in a suspended AudioContext is not audible playback.
@@ -453,13 +448,13 @@ export const usePlayer = () => {
     });
   };
 
-  // Vocal gain: full when the vocal is on, otherwise only the guide level (0 = completely removed).
-  const vocalVolume = (masterVolume: number, on: boolean) => (on ? masterVolume : masterVolume * guideLevel);
+  // Vocal gain: the guide level of the master volume (0 = completely removed, 1 = original vocal).
+  const vocalVolume = (masterVolume: number) => masterVolume * guideLevel;
 
   const changeGuideLevel = (level: number, isCallback: boolean = false) => {
     setGuideLevel(level);
     const state = usePlayerStore.getState();
-    if (isOwner && state.syncedPlayer && !state.vocalOn) state.syncedPlayer.setVolume(state.volume, state.volume * level);
+    if (isOwner && state.syncedPlayer) state.syncedPlayer.setVolume(state.volume, state.volume * level);
     if (isCallback) return;
     sendMessage({
       type: 'jam',
@@ -470,16 +465,9 @@ export const usePlayer = () => {
     });
   };
 
-  const setVocalState = (enabled: boolean, level: number) => {
-    usePlayerStore.setState({ vocalOn: enabled, guideLevel: level });
-    const state = usePlayerStore.getState();
-    if (isOwner && state.syncedPlayer) state.syncedPlayer.setVolume(state.volume, state.volume * (enabled ? 1 : level));
-  };
-
   const toggleVocal = (isCallback: boolean = false) => {
     const state = usePlayerStore.getState();
-    const next = toggledVocalMode(state.vocalOn, state.guideLevel);
-    setVocalState(next.vocalOn, next.guideLevel);
+    changeGuideLevel(toggledGuideLevel(state.guideLevel), true);
     if (isCallback) return;
     sendMessage({
       type: 'jam',
@@ -491,7 +479,7 @@ export const usePlayer = () => {
 
   const setAudioVolume = (value: number, isCallback: boolean = false) => {
     if (isOwner && syncedPlayer) {
-      syncedPlayer.setVolume(value, vocalVolume(value, vocalOn));
+      syncedPlayer.setVolume(value, vocalVolume(value));
     }
     setVolume(value);
     if (isCallback) return;
@@ -508,7 +496,7 @@ export const usePlayer = () => {
   const increaseVolume = (isCallback: boolean = false) => {
     const newVolume = Math.min(1, volume + 0.1);
     if (isOwner && syncedPlayer) {
-      syncedPlayer.setVolume(newVolume, vocalVolume(newVolume, vocalOn));
+      syncedPlayer.setVolume(newVolume, vocalVolume(newVolume));
     }
     // setAudioVolume already broadcasts the absolute value. Also sending a relative
     // increase made every receiver apply the change twice.
@@ -517,7 +505,7 @@ export const usePlayer = () => {
   const decreaseVolume = (isCallback: boolean = false) => {
     const newVolume = Math.max(0, volume - 0.1);
     if (isOwner && syncedPlayer) {
-      syncedPlayer.setVolume(newVolume, vocalVolume(newVolume, vocalOn));
+      syncedPlayer.setVolume(newVolume, vocalVolume(newVolume));
     }
     setAudioVolume(newVolume, isCallback);
   };
@@ -578,11 +566,9 @@ export const usePlayer = () => {
     // for compatibility
     playAudio,
     pauseAudio,
-    vocalOn,
     guideLevel,
     setGuideLevel: changeGuideLevel,
-    fullVocal: hasFullVocal(vocalOn, guideLevel),
-    setVocalState,
+    fullVocal: hasFullVocal(guideLevel),
     toggleVocal,
     volume,
     setVolume: setAudioVolume,

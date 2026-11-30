@@ -137,6 +137,7 @@ async def get_room(
             seen.add(p.id)
     return {
         **jam_state.model_dump(),
+        "vocal_on": jam_state.guide_level >= 1,  # for clients that predate the single guide level
         "participants": deduped,
         "code": redis_interface.get_or_create_code(room_id) if jam_state.is_on else None,
     }

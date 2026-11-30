@@ -41,7 +41,7 @@ final class PlayerModel {
     /// Milliseconds this Mac starts a duet early (negative: late), for output that still sounds off (Bluetooth, a TV).
     static let duetEarlyKey = "duetEarlyMs"
 
-    /// The level of the original singer over the instrumental (0 is a karaoke track). The room calls it the guide level.
+    /// The level of the original singer over the instrumental: 0 is a karaoke track, 1 the original vocal. The room calls it the guide level.
     var vocalVolume: Double {
         didSet {
             applyVolumes()
@@ -60,15 +60,8 @@ final class PlayerModel {
             if !applyingRemote { onControl?(.volume(masterVolume)) }
         }
     }
-    /// The original singer at full level, whatever the guide level says.
-    var vocalOn = false {
-        didSet {
-            applyVolumes()
-            if !isFollower { UserDefaults.standard.set(vocalOn, forKey: Keys.vocalOn) }
-        }
-    }
-    /// Includes a full guide mix, which is audibly identical to original-vocal mode.
-    var fullVocal: Bool { vocalOn || vocalVolume >= 1 }
+    /// The original singer at full level, which the vocal toggle switches to and from.
+    var fullVocal: Bool { vocalVolume >= 1 }
     /// The key change in semitones (-12...12), for the song and the melody that follows it.
     private(set) var semitone = 0 {
         didSet {
@@ -81,7 +74,7 @@ final class PlayerModel {
     var lyricsLead: Double { didSet { UserDefaults.standard.set(lyricsLead, forKey: Keys.lead) } }
 
     private enum Keys {
-        static let songKeys = "songKeys", songDelays = "songDelays", master = "masterVolume", vocalOn = "vocalOn", vocal = "vocalVolume", instrumental = "instrumentalVolume", lead = "lyricsLead"
+        static let songKeys = "songKeys", songDelays = "songDelays", master = "masterVolume", vocal = "vocalVolume", instrumental = "instrumentalVolume", lead = "lyricsLead"
     }
 
     /// Told when the song changes, so what follows the song (the melody) can follow.
@@ -130,11 +123,13 @@ final class PlayerModel {
         self.cache = cache
         let defaults = UserDefaults.standard
         vocalVolume = defaults.object(forKey: Keys.vocal) as? Double ?? 0
+        // The separate vocal toggle became guide level 1.
+        if defaults.bool(forKey: "vocalOn") { vocalVolume = 1 }
+        defaults.removeObject(forKey: "vocalOn")
         instrumentalVolume = defaults.object(forKey: Keys.instrumental) as? Double ?? 1
         lyricsLead = defaults.object(forKey: Keys.lead) as? Double ?? 0
         // The mix is how the singer left it, not reset to the defaults by a relaunch.
         masterVolume = defaults.object(forKey: Keys.master) as? Double ?? 1
-        vocalOn = defaults.bool(forKey: Keys.vocalOn)
         cast.onReady = { [weak self] in self?.pushToCast() }
         cast.onPlayerState = { [weak self] state, time, _ in self?.castReported(state, time) }
         cast.onClosed = { [weak self] in self?.castClosed() }
@@ -257,15 +252,10 @@ final class PlayerModel {
         case .seek(let time): jump(to: time)
         case .volume(let value): applyingRemote = fromRemote; masterVolume = min(1, max(0, value)); applyingRemote = false
         case .toggleVocal:
-            let enabled = !fullVocal
-            if !enabled && vocalVolume >= 1 {
-                // Send one room toggle, not a second guide command that races its owner update.
-                applyingRemote = true
-                vocalVolume = 0
-                applyingRemote = false
-                if !fromRemote { UserDefaults.standard.set(vocalVolume, forKey: Keys.vocal) }
-            }
-            vocalOn = enabled
+            // Send one room toggle, not a second guide command that races its owner update.
+            applyingRemote = true
+            vocalVolume = fullVocal ? 0 : 1
+            applyingRemote = false
         case .guideLevel(let level): applyingRemote = fromRemote; vocalVolume = min(1, max(0, level)); applyingRemote = false
         case .increaseSemitone: setSemitone(semitone + 1)
         case .decreaseSemitone: setSemitone(semitone - 1)
@@ -341,7 +331,7 @@ final class PlayerModel {
 
     /// What the room's owner last announced.
     func applyRemote(time: Double? = nil, playing: Bool? = nil, duration: Double? = nil, volume: Double? = nil,
-                     vocalOn: Bool? = nil, guideLevel: Double? = nil, semitone: Int? = nil) {
+                     guideLevel: Double? = nil, semitone: Int? = nil) {
         guard isFollower else { return }
         if let semitone { setSemitone(semitone) }
         let now = ProcessInfo.processInfo.systemUptime
@@ -357,7 +347,6 @@ final class PlayerModel {
         if let duration, duration > 0 { self.duration = duration }
         applyingRemote = true
         if let volume { masterVolume = volume }
-        if let vocalOn { self.vocalOn = vocalOn }
         if let guideLevel { vocalVolume = guideLevel }
         applyingRemote = false
     }
@@ -572,7 +561,7 @@ final class PlayerModel {
         castClosed()
     }
 
-    private var castGuideLevel: Int { Int(((vocalOn ? 1 : vocalVolume) * 4).rounded()) }
+    private var castGuideLevel: Int { Int((vocalVolume * 4).rounded()) }
 
     private func pushToCast() {
         guard cast.isActive, let track, let client, case .ready = status else { return }
@@ -618,7 +607,7 @@ final class PlayerModel {
             }
             return
         }
-        stems.setVolumes(vocal: Float(masterVolume * (vocalOn ? 1 : vocalVolume)),
+        stems.setVolumes(vocal: Float(masterVolume * vocalVolume),
                          instrumental: Float(masterVolume * instrumentalVolume))
     }
 }

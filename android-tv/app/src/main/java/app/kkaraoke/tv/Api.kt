@@ -388,11 +388,11 @@ object Remembered {
 
     /** The jam's settings as the person left them: the volume, how loud the singer is, and the key. */
     fun volume(): Float = prefs?.getFloat("volume", 1f) ?: 1f
-    fun vocalOn(): Boolean = prefs?.getBoolean("vocalOn", false) ?: false
-    fun guide(): Double = (prefs?.getFloat("guide", 0f) ?: 0f).toDouble()
+    /** The original singer's level; an older install saved "on" as a flag of its own, which is the same as 1. */
+    fun guide(): Double = if (prefs?.getBoolean("vocalOn", false) == true) 1.0 else (prefs?.getFloat("guide", 0f) ?: 0f).toDouble()
     fun semitone(): Int = prefs?.getInt("semitone", 0) ?: 0
-    fun saveJam(volume: Float, vocalOn: Boolean, guide: Double, semitone: Int) {
-        prefs?.edit()?.putFloat("volume", volume)?.putBoolean("vocalOn", vocalOn)?.putFloat("guide", guide.toFloat())?.putInt("semitone", semitone)?.apply()
+    fun saveJam(volume: Float, guide: Double, semitone: Int) {
+        prefs?.edit()?.putFloat("volume", volume)?.remove("vocalOn")?.putFloat("guide", guide.toFloat())?.putInt("semitone", semitone)?.apply()
     }
 
     /** Where the song was, so a restart picks up there. */

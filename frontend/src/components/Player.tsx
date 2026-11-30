@@ -8,6 +8,7 @@ import ShiftedAudioPlayer from 'src/shiftedPlayer';
 import { useTrackStore } from 'src/store';
 import { useSettingStore } from 'src/store/setting';
 import { usePlayer, usePlayerStore } from 'src/store/player';
+import { guideLevelOf } from 'src/vocalMode';
 import { claimPlayerTab } from 'src/store/playerTab';
 import { useActiveRoomId, useJam, useRoomStore } from 'src/store/room';
 import { useDuetStore } from 'src/store/duet';
@@ -38,9 +39,7 @@ export const Player = () => {
     setPlaying,
     enabledPitchShift,
     setProgress,
-    vocalOn,
     volume,
-    setVocalOn,
     duration,
     setDuration,
     seeking,
@@ -57,7 +56,6 @@ export const Player = () => {
     playAudio,
     pauseAudio,
     toggleVocal,
-    setVocalState,
     setVolume,
     increaseVolume,
     decreaseVolume,
@@ -143,9 +141,9 @@ export const Player = () => {
         if (Date.now() - lastControlSentAt > 1500) {
           if (typeof data.queueIdx === 'number' && data.queueIdx !== queueIdx) setQueueIdx(data.queueIdx);
           if (typeof data.volume === 'number' && data.volume !== volume) setVolume(data.volume, true);
-          if (typeof data.vocalOn === 'boolean') setVocalState(data.vocalOn, typeof data.guideLevel === 'number' ? data.guideLevel : usePlayerStore.getState().guideLevel);
           if (typeof data.semitone === 'number' && data.semitone !== semitone) setSemitone(data.semitone);
-          if (typeof data.guideLevel === 'number' && data.guideLevel !== guideLevel) setGuideLevel(data.guideLevel, true);
+          const level = guideLevelOf(data);
+          if (level !== undefined && level !== guideLevel) setGuideLevel(level, true);
           if (typeof data.showVideo === 'boolean') setHostShowVideo(data.showVideo);
           if (typeof data.showMelody === 'boolean') usePlayerStore.getState().setHostShowMelody(data.showMelody);
         }
@@ -233,9 +231,9 @@ export const Player = () => {
       if (typeof room.playing === 'boolean') setPlaying(room.playing);
       if (typeof room.currentTime === 'number' && !usePlayerStore.getState().seeking && seekSync.accepts(activeRoomId)) setProgress(room.currentTime);
       if (typeof room.volume === 'number') setVolume(room.volume, true);
-      if (typeof room.vocalOn === 'boolean') setVocalState(room.vocalOn, typeof room.guideLevel === 'number' ? room.guideLevel : usePlayerStore.getState().guideLevel);
       if (typeof room.semitone === 'number') setSemitone(room.semitone);
-      if (typeof room.guideLevel === 'number') setGuideLevel(room.guideLevel, true);
+      const level = guideLevelOf(room);
+      if (level !== undefined) setGuideLevel(level, true);
       if (typeof room.showVideo === 'boolean') setHostShowVideo(room.showVideo);
       if (typeof room.showMelody === 'boolean') usePlayerStore.getState().setHostShowMelody(room.showMelody);
       if (room.duration > 0) setDuration(room.duration);
@@ -373,8 +371,8 @@ export const Player = () => {
                   playing,
                   queueIdx,
                   volume,
-                  vocalOn,
                   guideLevel,
+                  vocalOn: guideLevel >= 1, // for clients that predate the single guide level
                   showVideo,
                   showMelody,
                   semitone,
@@ -392,7 +390,7 @@ export const Player = () => {
     }, 200);
 
     return () => clearInterval(interval);
-  }, [playing, duration, seeking, vocalOn, volume, queueIdx, semitone, enabledPitchShift, guideLevel, showVideo, showMelody, syncedPlayer, isOwner, activeRoomId]);
+  }, [playing, duration, seeking, volume, queueIdx, semitone, enabledPitchShift, guideLevel, showVideo, showMelody, syncedPlayer, isOwner, activeRoomId]);
 
   // Guests learn the length (and whether the key can be changed) from the owner. The periodic
   // update only runs while playing, so announce them as soon as they are known: a remote that
@@ -410,8 +408,8 @@ export const Player = () => {
         playing: !!(syncedPlayer?.isRunning && playbackReady && !loading),
         queueIdx,
         volume,
-        vocalOn,
         guideLevel,
+        vocalOn: guideLevel >= 1, // for clients that predate the single guide level
         showVideo,
         showMelody,
         semitone,
@@ -419,7 +417,7 @@ export const Player = () => {
         pitchShift: enabledPitchShift,
       } : { playing: false, queueIdx, semitone }, // while a song loads: which one it is and its key, so a remote does not show the last song's
     });
-  }, [duration, enabledPitchShift, showVideo, showMelody, isOwner, activeRoomId, playing, volume, vocalOn, guideLevel, semitone, queueIdx, connected, playbackReady, loading]);
+  }, [duration, enabledPitchShift, showVideo, showMelody, isOwner, activeRoomId, playing, volume, guideLevel, semitone, queueIdx, connected, playbackReady, loading]);
 
   useEffect(() => { seekSync.clear(activeRoomId); }, [activeRoomId, queueIdx]);
 
@@ -510,14 +508,15 @@ export const Player = () => {
         // until the owner's next update reports the real length, use what the track says
         setDuration(withAudio ? player.getDuration() : jamState?.duration || (track.durationMs ?? 0) / 1000);
         if (jamState) {
-          const { currentTime, playing, vocalOn, queueIdx: currentIdx } = jamState;
+          const { currentTime, playing, queueIdx: currentIdx } = jamState;
           if (currentIdx === undefined || currentIdx === queueIdx) {
             if (withAudio) player.seek(currentTime);
             if (withAudio || (!usePlayerStore.getState().seeking && seekSync.accepts(activeRoomId))) setProgress(currentTime);
           }
           // A room snapshot requested before a phone control must not undo that control.
           if (!withAudio && Date.now() - lastControlSentAt > 1500) {
-            setVocalOn(vocalOn);
+            const level = guideLevelOf(jamState);
+            if (level !== undefined) setGuideLevel(level, true);
             setPlaying(!!playing);
           }
         }

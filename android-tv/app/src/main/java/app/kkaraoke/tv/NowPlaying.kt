@@ -116,8 +116,13 @@ fun NowPlayingScreen(player: PlayerController, room: RoomController, onBack: () 
     // Feedback for what changed, whoever changed it: a key here, or a phone. Each song starts with a clean slate.
     key(track?.id) {
         OnChange(player.volume) { show(if (it <= 0f) Glyph.Mute else Glyph.Speaker, "Volume ${(it * 100).toInt()}%") }
-        OnChange(player.vocalOn) { show(if (it) Glyph.Mic else Glyph.MicOff, if (it) "Original vocal on" else "Original vocal off") }
-        OnChange(player.guideLevel) { show(if (it > 0.0) Glyph.Mic else Glyph.MicOff, "Guide vocal ${(it * 100).toInt()}%") }
+        var wasFull by remember { mutableStateOf(player.fullVocal) }
+        OnChange(player.guideLevel) {
+            val full = it >= 1.0
+            if (full != wasFull) show(if (full) Glyph.Mic else Glyph.MicOff, tr(if (full) "Original vocal on" else "Original vocal off"))
+            else show(if (it > 0.0) Glyph.Mic else Glyph.MicOff, "${tr("Guide vocal")} ${(it * 100).toInt()}%")
+            wasFull = full
+        }
         OnChange(player.semitone) { show(Glyph.Music, "Key ${if (it > 0) "+" else ""}$it") }
         OnChange(room.lyricsDelay) { show(Glyph.Timer, "Lyrics ${if (it >= 0) "+" else "−"}${"%.1f".format(abs(it))} s") }
         OnChange(player.isPlaying) { show(if (it) Glyph.Play else Glyph.Pause, if (it) "Playing" else "Paused") }
@@ -312,7 +317,7 @@ private fun BottomBlock(player: PlayerController, room: RoomController, playFocu
             IconButton(Glyph.Next, "Next song", room::next, diameter = 46.dp)
             Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(26.dp).background(Color(0x40FFFFFF)))
             IconButton(
-                if (player.vocal > 0.0) Glyph.Mic else Glyph.MicOff, "Vocal", room::toggleVocal, diameter = 46.dp, active = player.vocalOn,
+                if (player.guideLevel > 0.0) Glyph.Mic else Glyph.MicOff, "Vocal", room::toggleVocal, diameter = 46.dp, active = player.fullVocal,
                 onUp = { room.changeGuide(0.25) }, onDown = { room.changeGuide(-0.25) },
             )
             IconButton(

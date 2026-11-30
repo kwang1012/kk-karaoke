@@ -328,7 +328,7 @@ class RoomController(context: Context, private val player: PlayerController) {
                 publish(force = true, full = true, extra = mapOf("seekRequestId" to (data["seekRequestId"] ?: JsonNull)))
                 return
             }
-            "toggleVocal" -> player.chooseVocalOn(!player.vocalOn)
+            "toggleVocal" -> player.toggleVocal()
             "setGuideLevel" -> data?.num("level")?.let { setGuide(it) }
             "setVolume" -> data?.num("volume")?.let { player.chooseVolume(it.toFloat()) }
             "increaseVolume" -> player.chooseVolume(player.volume + 0.1f)
@@ -417,10 +417,10 @@ class RoomController(context: Context, private val player: PlayerController) {
         publish(force = true, full = true)
     }
 
-    /** Turns the original singer on or off. */
+    /** Switches between karaoke and the original singer at full level. */
     fun toggleVocal() {
         if (!isPlayer) { ask("toggleVocal"); return }
-        player.chooseVocalOn(!player.vocalOn)
+        player.toggleVocal()
         publish(force = true, full = true)
     }
 
@@ -632,8 +632,8 @@ class RoomController(context: Context, private val player: PlayerController) {
                 if (full) {
                     put("queueIdx", queueIdx)
                     put("volume", player.volume.toDouble())
-                    put("vocalOn", player.vocalOn)
                     put("guideLevel", player.guideLevel)
+                    put("vocalOn", player.fullVocal) // for clients that predate the single guide level
                     put("showVideo", false)
                     put("showMelody", false)
                     put("semitone", player.semitone)

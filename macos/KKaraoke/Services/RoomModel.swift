@@ -598,7 +598,7 @@ final class RoomModel {
         if isFollowing, duet == nil {
             if let index = info.queueIdx, index != queueIdx, queue.indices.contains(index) { queueIdx = index; queueChanged() }
             player?.applyRemote(time: info.currentTime, playing: info.playing, duration: info.duration, volume: info.volume,
-                                vocalOn: info.vocalOn, guideLevel: info.guideLevel)
+                                guideLevel: info.guideLevel)
         }
     }
 
@@ -870,8 +870,9 @@ final class RoomModel {
         // right after this Mac's own control, the owner's state is older than what the person just did
         let settled = Date().timeIntervalSince(lastControlAt) > 1.5
         player.applyRemote(time: data["currentTime"]?.double, playing: data["playing"]?.bool, duration: data["duration"]?.double,
-                           volume: settled ? data["volume"]?.double : nil, vocalOn: settled ? data["vocalOn"]?.bool : nil,
-                           guideLevel: settled ? data["guideLevel"]?.double : nil,
+                           volume: settled ? data["volume"]?.double : nil,
+                           // an owner that predates the single guide level only sends `vocalOn`
+                           guideLevel: settled ? (data["guideLevel"]?.double ?? data["vocalOn"]?.bool.map { $0 ? 1 : 0 }) : nil,
                            semitone: settled ? data["semitone"]?.double.map { Int($0.rounded()) } : nil)
         if settled, let index = data["queueIdx"]?.int, index != queueIdx {
             if queue.indices.contains(index) { queueIdx = index; queueChanged() } else { scheduleQueueRefresh() }
@@ -932,7 +933,7 @@ final class RoomModel {
         if full {
             data["queueIdx"] = .number(Double(queueIdx))
             data["volume"] = .number(player.masterVolume)
-            data["vocalOn"] = .bool(player.vocalOn)
+            data["vocalOn"] = .bool(player.fullVocal) // for clients that predate the single guide level
             data["guideLevel"] = .number(player.vocalVolume)
             data["showVideo"] = .bool(UserDefaults.standard.bool(forKey: "showVideo"))
             data["showMelody"] = .bool(singing?.showMelody ?? false)

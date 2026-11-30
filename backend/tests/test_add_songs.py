@@ -35,6 +35,9 @@ class FakeQueue:
     def set_current_idx(self, room_id, idx):
         self.idx = idx
 
+    def trim_played(self, room_id, *args, **kwargs):
+        return 0  # nothing is dropped in these tests: the queues are short
+
     def get_history(self, user_id):
         return []
 

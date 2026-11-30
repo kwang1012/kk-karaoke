@@ -8,7 +8,6 @@ import ShiftedAudioPlayer from 'src/shiftedPlayer';
 import { useTrackStore } from 'src/store';
 import { useSettingStore } from 'src/store/setting';
 import { usePlayer, usePlayerStore } from 'src/store/player';
-import { guideLevelOf } from 'src/vocalMode';
 import { claimPlayerTab } from 'src/store/playerTab';
 import { useActiveRoomId, useJam, useRoomStore } from 'src/store/room';
 import { useDuetStore } from 'src/store/duet';
@@ -142,8 +141,7 @@ export const Player = () => {
           if (typeof data.queueIdx === 'number' && data.queueIdx !== queueIdx) setQueueIdx(data.queueIdx);
           if (typeof data.volume === 'number' && data.volume !== volume) setVolume(data.volume, true);
           if (typeof data.semitone === 'number' && data.semitone !== semitone) setSemitone(data.semitone);
-          const level = guideLevelOf(data);
-          if (level !== undefined && level !== guideLevel) setGuideLevel(level, true);
+          if (typeof data.guideLevel === 'number' && data.guideLevel !== guideLevel) setGuideLevel(data.guideLevel, true);
           if (typeof data.showVideo === 'boolean') setHostShowVideo(data.showVideo);
           if (typeof data.showMelody === 'boolean') usePlayerStore.getState().setHostShowMelody(data.showMelody);
         }
@@ -232,8 +230,7 @@ export const Player = () => {
       if (typeof room.currentTime === 'number' && !usePlayerStore.getState().seeking && seekSync.accepts(activeRoomId)) setProgress(room.currentTime);
       if (typeof room.volume === 'number') setVolume(room.volume, true);
       if (typeof room.semitone === 'number') setSemitone(room.semitone);
-      const level = guideLevelOf(room);
-      if (level !== undefined) setGuideLevel(level, true);
+      if (typeof room.guideLevel === 'number') setGuideLevel(room.guideLevel, true);
       if (typeof room.showVideo === 'boolean') setHostShowVideo(room.showVideo);
       if (typeof room.showMelody === 'boolean') usePlayerStore.getState().setHostShowMelody(room.showMelody);
       if (room.duration > 0) setDuration(room.duration);
@@ -372,7 +369,6 @@ export const Player = () => {
                   queueIdx,
                   volume,
                   guideLevel,
-                  vocalOn: guideLevel >= 1, // for clients that predate the single guide level
                   showVideo,
                   showMelody,
                   semitone,
@@ -409,7 +405,6 @@ export const Player = () => {
         queueIdx,
         volume,
         guideLevel,
-        vocalOn: guideLevel >= 1, // for clients that predate the single guide level
         showVideo,
         showMelody,
         semitone,
@@ -515,8 +510,7 @@ export const Player = () => {
           }
           // A room snapshot requested before a phone control must not undo that control.
           if (!withAudio && Date.now() - lastControlSentAt > 1500) {
-            const level = guideLevelOf(jamState);
-            if (level !== undefined) setGuideLevel(level, true);
+            if (typeof jamState.guideLevel === 'number') setGuideLevel(jamState.guideLevel, true);
             setPlaying(!!playing);
           }
         }

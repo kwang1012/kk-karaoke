@@ -123,9 +123,6 @@ final class PlayerModel {
         self.cache = cache
         let defaults = UserDefaults.standard
         vocalVolume = defaults.object(forKey: Keys.vocal) as? Double ?? 0
-        // The separate vocal toggle became guide level 1.
-        if defaults.bool(forKey: "vocalOn") { vocalVolume = 1 }
-        defaults.removeObject(forKey: "vocalOn")
         instrumentalVolume = defaults.object(forKey: Keys.instrumental) as? Double ?? 1
         lyricsLead = defaults.object(forKey: Keys.lead) as? Double ?? 0
         // The mix is how the singer left it, not reset to the defaults by a relaunch.

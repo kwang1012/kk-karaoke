@@ -633,7 +633,6 @@ class RoomController(context: Context, private val player: PlayerController) {
                     put("queueIdx", queueIdx)
                     put("volume", player.volume.toDouble())
                     put("guideLevel", player.guideLevel)
-                    put("vocalOn", player.fullVocal) // for clients that predate the single guide level
                     put("showVideo", false)
                     put("showMelody", false)
                     put("semitone", player.semitone)

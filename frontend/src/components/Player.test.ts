@@ -5,7 +5,6 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { seekSync } from '../seekSync.ts';
-import { guideLevelOf } from '../vocalMode.ts';
 
 // Exercise the real Player effects with controlled audio, metadata and render scheduling.
 function fixture(secondStatus = 'submitted', isOwner = true, duet: { trackId: string } | null = null) {
@@ -81,7 +80,6 @@ function fixture(secondStatus = 'submitted', isOwner = true, duet: { trackId: st
     'src/remotePitch': { setRemotePitch: (hz: number) => pitches.push(hz) },
     'src/party': { applyPartyMessage: () => false, party: {} },
     'src/seekSync': { seekSync },
-    'src/vocalMode': { guideLevelOf },
     'src/shiftedPlayer': { default: class { constructor() { return audio; } } },
     'src/syncedPlayer': { default: class { constructor() { return audio; } } },
     'src/store': { useTrackStore: (select: any) => select({ songStatus }) },

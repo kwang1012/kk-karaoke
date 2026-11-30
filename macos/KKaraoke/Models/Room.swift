@@ -133,9 +133,7 @@ struct RoomInfo: Decodable, Sendable {
         currentTime = try c.decodeIfPresent(Double.self, forKey: .currentTime) ?? 0
         playing = try c.decodeIfPresent(Bool.self, forKey: .playing) ?? false
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 0.8
-        // A server that predates the single guide level only has `vocalOn`.
-        let vocalOn = try c.decodeIfPresent(Bool.self, forKey: .vocalOn)
-        guideLevel = try c.decodeIfPresent(Double.self, forKey: .guideLevel) ?? (vocalOn == true ? 1 : 0)
+        guideLevel = try c.decodeIfPresent(Double.self, forKey: .guideLevel) ?? 0
         duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 0
         queueIdx = try c.decodeIfPresent(Int.self, forKey: .queueIdx)
         isOn = try c.decodeIfPresent(Bool.self, forKey: .isOn) ?? false
@@ -147,7 +145,7 @@ struct RoomInfo: Decodable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case currentTime, playing, volume, vocalOn, guideLevel, duration, queueIdx, isOn, participants, code
+        case currentTime, playing, volume, guideLevel, duration, queueIdx, isOn, participants, code
         case duetTrack, duetFrom, duetAt
     }
 }

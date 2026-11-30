@@ -303,15 +303,11 @@ export const usePlayerStore = create<PlayerStore>()(
     }),
     {
       name: 'player-storage', // unique name
-      version: 2,
+      version: 1,
       // Key shifting used to be opt-in; it is now on by default, so drop the old "off" that was only the default
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<PlayerStore>;
-        const migrated: Partial<PlayerStore> & { vocalOn?: boolean } = version < 1 ? { ...state, enabledPitchShift: true } : { ...state };
-        // The separate vocal toggle became guide level 1.
-        if (version < 2 && migrated.vocalOn) migrated.guideLevel = 1;
-        delete migrated.vocalOn;
-        return migrated as Partial<PlayerStore>;
+        return version < 1 ? { ...state, enabledPitchShift: true } : state;
       },
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({

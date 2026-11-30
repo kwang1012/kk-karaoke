@@ -108,8 +108,9 @@ struct QueueView: View {
                 .primary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4]))
             }
           }
-          ForEach(Array(room.upcoming.enumerated()), id: \.element.queueID) { offset, track in
-            if track.recommended, offset > 0, !room.upcoming[offset - 1].recommended {
+          let upcoming = room.upcoming
+          ForEach(Array(upcoming.enumerated()), id: \.element.queueID) { offset, track in
+            if track.recommended, offset > 0, !upcoming[offset - 1].recommended {
               // songs people ordered come first; the ones the server suggested follow, under a heading
               Text("SUGGESTED FOR YOU").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 .padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 8)

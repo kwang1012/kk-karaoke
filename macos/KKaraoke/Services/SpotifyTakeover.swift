@@ -12,8 +12,10 @@ struct SpotifyTrack: Equatable, Sendable {
   var album: String?
   /// Which song of its album it is.
   var trackNumber: Int?
+  /// The recording's code, the same on every release and service: how a match made once is recognised again.
+  var isrc: String?
 
-  init?(id: String?, name: String?, artist: String?, duration: Double? = nil, album: String? = nil, trackNumber: Int? = nil) {
+  init?(id: String?, name: String?, artist: String?, duration: Double? = nil, album: String? = nil, trackNumber: Int? = nil, isrc: String? = nil) {
     guard let id, !id.isEmpty, let name, !name.isEmpty else { return nil }
     self.id = id
     self.name = name
@@ -21,6 +23,7 @@ struct SpotifyTrack: Equatable, Sendable {
     self.duration = duration.flatMap { $0 > 0 ? $0 : nil }
     self.album = album?.isEmpty == false ? album : nil
     self.trackNumber = trackNumber.flatMap { $0 > 0 ? $0 : nil }
+    self.isrc = isrc?.isEmpty == false ? isrc : nil
   }
 
   /// The same song, however much of it is known: the length may come from one source and not another.
@@ -29,22 +32,11 @@ struct SpotifyTrack: Equatable, Sendable {
 
 enum SpotifyPlayState: String, Sendable { case playing = "Playing", paused = "Paused", stopped = "Stopped" }
 
-/// What Spotify announced: its state, and the song it is on.
+/// What Spotify is doing: its state, and the song it is on.
 struct SpotifyEvent: Equatable, Sendable {
   var state: SpotifyPlayState
   var track: SpotifyTrack?
   var artwork: URL?
-
-  /// The `userInfo` of Spotify's `com.spotify.client.PlaybackStateChanged` notification.
-  init?(userInfo: [AnyHashable: Any]?) {
-    guard let userInfo, let raw = userInfo["Player State"] as? String, let state = SpotifyPlayState(rawValue: raw) else { return nil }
-    self.state = state
-    // Spotify reports the length in milliseconds
-    let milliseconds = (userInfo["Duration"] as? NSNumber)?.doubleValue
-    track = SpotifyTrack(id: userInfo["Track ID"] as? String, name: userInfo["Name"] as? String, artist: userInfo["Artist"] as? String,
-                         duration: milliseconds.map { $0 / 1000 }, album: userInfo["Album"] as? String,
-                         trackNumber: (userInfo["Track Number"] as? NSNumber)?.intValue)
-  }
 
   init(state: SpotifyPlayState, track: SpotifyTrack?, artwork: URL? = nil) {
     self.state = state
@@ -53,71 +45,21 @@ struct SpotifyEvent: Equatable, Sendable {
   }
 }
 
-/// Talks to the Spotify desktop app. Playing it needs no permission; controlling it asks once for Automation access.
-@MainActor
-enum SpotifyApp {
-  static let bundleID = "com.spotify.client"
+/// The desktop app announces every change it makes. Those announcements are not read for what they say, only as a
+/// reason to ask the Web API again at once, so a song is caught the moment it starts rather than a poll later.
+enum SpotifyDesktopHint {
   static let notification = Notification.Name("com.spotify.client.PlaybackStateChanged")
+}
 
-  enum Failure: LocalizedError {
-    case notRunning, denied, failed(String)
-    var errorDescription: String? {
-      switch self {
-      case .notRunning: tr("Spotify is not open.")
-      case .denied: tr("Allow KKaraoke to control Spotify in System Settings → Privacy & Security → Automation.")
-      case .failed(let message): message
-      }
-    }
-  }
-
-  static var isRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty }
-
-  /// Runs `body` inside `tell application "Spotify"`. Never starts Spotify: a closed Spotify is an error.
-  @discardableResult
-  static func run(_ body: String) throws -> NSAppleEventDescriptor {
-    guard isRunning else { throw Failure.notRunning }
-    var error: NSDictionary?
-    let source = "tell application id \"\(bundleID)\"\nwith timeout of 3 seconds\n\(body)\nend timeout\nend tell"
-    let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-    if let error {
-      if (error[NSAppleScript.errorNumber] as? Int) == -1743 { throw Failure.denied }
-      throw Failure.failed(error[NSAppleScript.errorMessage] as? String ?? "Spotify did not answer.")
-    }
-    return result ?? .null()
-  }
-
-  static func volume() throws -> Int { Int(try run("return sound volume").int32Value) }
-  static func setVolume(_ value: Int) throws { try run("set sound volume to \(min(100, max(0, value)))") }
-  static func pause() throws { try run("pause") }
-  static func play() throws { try run("play") }
-  static func playPause() throws { try run("playpause") }
-  /// Moves Spotify to its next song and has it start. Whether a paused Spotify starts the song it skips to varies, and
-  /// this must announce the new song either way, so it is asked to play (it is silent: its volume is 0 while held).
-  static func next() throws { try run("next track\nplay") }
-  /// Silences Spotify and holds it, in one step, so nothing leaks out between the two.
-  static func muteAndPause() throws { try run("set sound volume to 0\npause") }
-
-  /// Seconds into the song Spotify is on.
-  static func position() throws -> Double { Double(try run("return round ((player position) * 1000)").int32Value) / 1000 }
-
-  /// What Spotify is on right now.
-  static func current() throws -> SpotifyEvent? {
-    let answer = try run("""
-      if player state is stopped then return {"Stopped"}
-      return {player state as string, id of current track, name of current track, artist of current track, artwork url of current track, duration of current track, album of current track, track number of current track}
-      """)
-    guard let raw = answer.atIndex(1)?.stringValue else { return nil }
-    let state = SpotifyPlayState(rawValue: raw.capitalized) ?? .stopped
-    return SpotifyEvent(
-      state: state,
-      track: SpotifyTrack(id: answer.atIndex(2)?.stringValue, name: answer.atIndex(3)?.stringValue, artist: answer.atIndex(4)?.stringValue,
-                         duration: answer.atIndex(6).map { Double($0.int32Value) / 1000 }, album: answer.atIndex(7)?.stringValue,
-                         trackNumber: answer.atIndex(8).map { Int($0.int32Value) }),
-      artwork: answer.atIndex(5)?.stringValue.flatMap { URL(string: $0) })
-  }
+private struct LookupAnswer: Sendable {
+  var id: String
+  var match: SongMatch?
 }
 
 /// Sings what Spotify plays. Spotify keeps choosing the songs; KKaraoke plays each one's karaoke version in its place.
+///
+/// Everything goes through Spotify's Web API, so it works with Spotify on any device, with no Automation permission: what
+/// Spotify plays is polled, and pausing, skipping and the volume are API calls (those need a Premium account).
 ///
 /// While a song is sung, Spotify is held silent (volume 0) and paused, so nothing doubles and it never moves on by itself.
 /// When the song ends KKaraoke asks Spotify for the next one, and the cycle repeats. A song with no karaoke version yet
@@ -136,7 +78,7 @@ final class SpotifyTakeover {
 
   /// The song Spotify is on and how far KKaraoke's version of it has got: shown in "now playing" even before it can play.
   struct Now: Equatable {
-    enum Stage: Equatable { case matching, singing, preparing, missing, failed }
+    enum Stage: Equatable { case matching, singing, preparing, queued, missing, failed }
     var spotify: SpotifyTrack
     var match: Track?
     var stage: Stage
@@ -155,6 +97,8 @@ final class SpotifyTakeover {
 
   /// How many of Spotify's queued songs are looked up, and started on if they are not ready, ahead of their turn.
   static let lookahead = 3
+  /// How many of Spotify's queued songs are listed (Spotify reports about twenty).
+  static let shown = 20
 
   private enum Keys { static let enabled = "spotifyTakeover", volume = "spotifyVolumeToRestore" }
 
@@ -162,13 +106,15 @@ final class SpotifyTakeover {
   private(set) var now: Now?
   private(set) var ahead: [Ahead] = []
   private(set) var aheadMessage: String?
+  /// Why nothing is shown, when Spotify answered but had nothing to say (or did not answer).
+  private(set) var playbackNote: String?
   /// Signing in to Spotify's Web API, which is what shows the queue.
   let web = SpotifyWebAuth()
   var isEnabled: Bool {
     didSet {
       guard isEnabled != oldValue else { return }
       defaults.set(isEnabled, forKey: Keys.enabled)
-      if isEnabled { start() } else { stop() }
+      if isEnabled { start(userStarted: true) } else { stop() }
     }
   }
 
@@ -177,6 +123,17 @@ final class SpotifyTakeover {
   @ObservationIgnored private weak var room: RoomModel?
   @ObservationIgnored private var clientProvider: (@MainActor () -> APIClient?)?
   @ObservationIgnored private var observer: NSObjectProtocol?
+  @ObservationIgnored private var pollTask: Task<Void, Never>?
+  @ObservationIgnored private var holdTask: Task<Void, Never>?
+  /// Set to cut the wait before the next poll short.
+  @ObservationIgnored private var pollSoon = false
+  /// The song whose queue was last read while Spotify was paused.
+  @ObservationIgnored private var queueFor: String?
+  @ObservationIgnored private var aheadFor: String?
+  /// What Spotify last reported, for its volume and play state.
+  @ObservationIgnored private var lastPlayback: SpotifyPlayback?
+  /// Readings that were asked for before the last thing sent to Spotify are out of date: they are ignored.
+  @ObservationIgnored private var lastCommandAt = Date.distantPast
   /// The Spotify song being handled: a second announcement of it (a pause, a replay) is not a new song.
   @ObservationIgnored private var spotifyTrack: SpotifyTrack?
   @ObservationIgnored private var matching: Task<Void, Never>?
@@ -195,7 +152,7 @@ final class SpotifyTakeover {
   var statusText: String? {
     switch status {
     case .off: nil
-    case .waiting: tr("Waiting for Spotify to play something.")
+    case .waiting: nil
     case .matching(let name): tr("Looking up \(name)…")
     case .singing(let name): tr("Singing \(name)")
     case .spotifyPlays(let why): why
@@ -208,47 +165,163 @@ final class SpotifyTakeover {
     self.room = room
     clientProvider = client
     room.nextOverride = { [weak self] _ in self?.skip() ?? false }
-    if isEnabled { start() } else { restoreVolume() } // a crash while singing would have left Spotify silent
+    if isEnabled { start(userStarted: false) } else { restoreVolume() } // a crash while singing would have left Spotify silent
   }
 
   // MARK: Switching on and off
 
-  private func start() {
-    guard observer == nil else { return }
+  private func start(userStarted: Bool) {
+    guard pollTask == nil else { return }
+    startedByPerson = userStarted
     room?.followSpotify(true)
     status = .waiting
-    observer = DistributedNotificationCenter.default().addObserver(forName: SpotifyApp.notification, object: nil, queue: .main) { [weak self] note in
-      let event = SpotifyEvent(userInfo: note.userInfo)
-      MainActor.assumeIsolated { if let event { self?.heard(event) } }
+    checkAccess()
+    observer = DistributedNotificationCenter.default().addObserver(forName: SpotifyDesktopHint.notification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.pollSoon = true }
     }
-    if SpotifyApp.isRunning, let event = try? SpotifyApp.current() {
-      if event.state == .playing { heard(event) } else if let track = event.track { peek(track, artwork: event.artwork) }
-    }
+    pollTask = Task { [weak self] in await self?.poll() }
   }
 
   private func stop() {
     if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
     observer = nil
+    pollTask?.cancel()
+    pollTask = nil
     matching?.cancel()
     readiness?.cancel()
     aheadTask?.cancel()
+    holdTask?.cancel()
     ahead = []
     spotifyTrack = nil
+    lastPlayback = nil
+    playbackNote = nil
+    queueFor = nil
+    aheadFor = nil
     now = nil
     room?.followSpotify(false)
     restoreVolume()
     status = .off
   }
 
+  /// Says what is missing when Spotify is not signed in, or was signed in before it could be controlled.
+  private func checkAccess() {
+    if !web.isConnected {
+      status = .problem(tr("Connect Spotify to sing along."))
+    } else if !web.canControl {
+      status = .problem(SpotifyWebError.needsReconnect.localizedDescription)
+    } else if case .problem = status, spotifyTrack == nil {
+      status = .waiting
+    }
+  }
+
+  /// Asks Spotify what it is playing, about every two seconds (sooner when the desktop app says something changed).
+  private func poll() async {
+    var failures = 0
+    var rounds = 0
+    while !Task.isCancelled {
+      checkAccess()
+      rounds += 1
+      if rounds % 15 == 0 { refreshAhead() } // songs added to Spotify's queue meanwhile
+      if web.isConnected { // reading needs no more than being signed in; only controlling needs the extra permission
+        let asked = Date()
+        do {
+          let playback = try await web.playback()
+          failures = 0
+          DebugLog.write("spotify playback: \(playback.map { "\($0.isPlaying ? "playing" : "paused") \($0.track?.name ?? "no track")" } ?? "none")")
+          playbackNote = playback == nil ? tr("Spotify reports nothing playing. Press play in Spotify.") : nil
+          if playback == nil, web.canControl { await wakeDevice() }
+          if !Task.isCancelled { observed(playback, askedAt: asked) }
+        } catch {
+          DebugLog.write("spotify playback failed: \(error)")
+          playbackNote = error.localizedDescription
+          failures += 1
+          if failures == 3, spotifyTrack == nil { status = .problem(error.localizedDescription) }
+        }
+      }
+      let wait = failures == 0 ? 2.0 : min(30, 2.0 * Double(failures + 1))
+      var waited = 0.0
+      while waited < wait, !pollSoon, !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(100))
+        waited += 0.1
+      }
+      pollSoon = false
+    }
+  }
+
+  @ObservationIgnored private var lastWake = Date.distantPast
+  /// Switched on by the person just now (not restored at launch): idle Spotify may then be started, silently.
+  @ObservationIgnored private var startedByPerson = false
+
+  /// Spotify open but idle is not "playing" anywhere, so the API reports nothing: no song, no queue. Making this Mac's
+  /// Spotify the active device (paused, nothing started) brings both. Only a device that is clearly this Mac's, or the
+  /// only one there is, is chosen: the sound is not moved to a speaker elsewhere in the house.
+  private func wakeDevice() async {
+    guard Date().timeIntervalSince(lastWake) > 20 else { return }
+    lastWake = Date()
+    guard let devices = try? await web.devices(), !devices.isEmpty else { return }
+    let me = Host.current().localizedName ?? ""
+    let pick = devices.first { $0.isActive }
+      ?? devices.first { $0.type == "Computer" && !me.isEmpty && $0.name == me }
+      ?? (devices.count == 1 ? devices.first : nil)
+    guard let pick else { return }
+    DebugLog.write("spotify wake: \(pick.name) (\(pick.type)) play=\(startedByPerson)")
+    if startedByPerson {
+      // An idle Spotify reports no song and no queue until it plays something, and the person asked to follow it: it is
+      // started on its last song and silenced at once, then held like any other (see `begin`).
+      startedByPerson = false
+      if defaults.object(forKey: Keys.volume) == nil, let volume = pick.volume { defaults.set(volume > 0 ? volume : 60, forKey: Keys.volume) }
+      try? await control {
+        try await web.transfer(to: pick, play: true)
+        try? await web.setVolume(0)
+      }
+    } else {
+      try? await control { try await web.transfer(to: pick) }
+    }
+    pollSoon = true
+  }
+
+  /// Runs something sent to Spotify, and has readings that were asked for meanwhile ignored: they show the state from before.
+  private func control<T>(_ body: () async throws -> T) async throws -> T {
+    lastCommandAt = .distantFuture
+    defer { lastCommandAt = Date() }
+    return try await body()
+  }
+
+  private func observed(_ playback: SpotifyPlayback?, askedAt: Date) {
+    guard askedAt > lastCommandAt, isEnabled else { return }
+    lastPlayback = playback
+    guard let playback else { return }
+    // The queue is read as soon as Spotify is on a song (playing or not), and again when the song changes
+    if let id = playback.track?.id, id != queueFor {
+      queueFor = id
+      refreshAhead()
+    }
+    guard web.canControl else { // signed in before controlling was allowed: show what is on, but leave Spotify alone
+      if let track = playback.track { peek(track, artwork: playback.artwork) }
+      return
+    }
+    if playback.isPlaying {
+      heard(SpotifyEvent(state: .playing, track: playback.track, artwork: playback.artwork))
+    } else if spotifyTrack == nil, let track = playback.track {
+      peek(track, artwork: playback.artwork)
+    }
+  }
+
   /// Gives Spotify its sound back: when switched off, when the app quits.
   func restoreVolume() {
+    Task { await restoringVolume() }
+  }
+
+  private func restoringVolume() async {
     guard let saved = defaults.object(forKey: Keys.volume) as? Int else { return }
+    do { try await web.setVolume(saved) } catch { return } // the saved level stays, to be tried again
     defaults.removeObject(forKey: Keys.volume)
-    try? SpotifyApp.setVolume(saved)
   }
 
   func shutdown() {
-    restoreVolume()
+    guard let saved = defaults.object(forKey: Keys.volume) as? Int, let token = web.freshAccessToken else { return }
+    SpotifyWebAuth.setVolumeBlocking(saved, token: token)
+    defaults.removeObject(forKey: Keys.volume)
   }
 
   // MARK: Following Spotify
@@ -259,21 +332,12 @@ final class SpotifyTakeover {
       status = .problem(tr("Another device plays this room, so Spotify plays as usual."))
       return
     }
-    // Announcements can arrive late or out of order (the one for the song we just left, say): what Spotify is on now is
-    // the truth, and acting on a stale one would send it back to the previous song.
-    let track: SpotifyTrack
-    var artwork = event.artwork
-    if let actual = try? SpotifyApp.current() {
-      guard actual.state == .playing, let current = actual.track else { return }
-      track = current
-      artwork = actual.artwork
-    } else if let announced = event.track {
-      track = announced
-    } else { return }
+    guard let track = event.track else { return }
+    let artwork = event.artwork
     if track == spotifyTrack {
       // Spotify is playing the song held here: play pressed in Spotify, which means "play" or "pause" for ours.
       // (Right after a song begins it is just Spotify not having paused yet.)
-      if case .singing = status, Date().timeIntervalSince(beganAt) > 2 { try? SpotifyApp.pause(); player?.toggle() }
+      if case .singing = status, Date().timeIntervalSince(beganAt) > 2 { send { try await $0.pause() }; player?.toggle() }
       return
     }
     begin(track, artwork: artwork)
@@ -282,7 +346,7 @@ final class SpotifyTakeover {
   /// Spotify is on a song but not playing it (paused, or just opened): show it as the song, and start preparing it, so
   /// pressing play finds it ready. Nothing is played or silenced.
   private func peek(_ track: SpotifyTrack, artwork: URL?) {
-    guard spotifyTrack == nil else { return }
+    guard spotifyTrack == nil, now?.spotify != track else { return }
     now = Now(spotify: track, match: readyMatches[track.id]?.track, stage: readyMatches[track.id] == nil ? .matching : .singing, artwork: artwork)
     guard readyMatches[track.id] == nil else { return }
     matching = Task { [weak self] in
@@ -312,14 +376,11 @@ final class SpotifyTakeover {
     status = .matching(track.name)
     now = Now(spotify: track, match: nil, stage: .matching, artwork: artwork)
     room?.setSpotifySong(nil) // the last song stops while this one is looked up
-    // Spotify's queue is only reported while it plays: it is silenced at once, and paused once the queue has been read
-    let readsQueue = isEnabled && web.isConnected
-    do { try holdSpotify(pause: !readsQueue) } catch {
-      status = .problem(error.localizedDescription)
-      now = Now(spotify: track, match: nil, stage: .failed, artwork: artwork)
-      return
-    }
-    refreshAhead(thenPause: readsQueue)
+    // The queue is read at the same moment, so it is asked for while Spotify still plays
+    holdTask?.cancel()
+    let hold = Task { [weak self] in try await self?.holdSpotify() }
+    if queueFor != track.id { queueFor = track.id; refreshAhead() }
+    holdTask = Task { _ = try? await hold.value }
     matching = Task { [weak self] in
       guard let self else { return }
       var found: SongMatch? = readyMatches[track.id]
@@ -331,6 +392,12 @@ final class SpotifyTakeover {
         } catch { failure = error.localizedDescription }
       }
       guard !Task.isCancelled, spotifyTrack == track else { return } // the person moved on while this was looked up
+      do { try await hold.value } catch {
+        status = .problem(error.localizedDescription)
+        now = Now(spotify: track, match: nil, stage: .failed, artwork: artwork)
+        return
+      }
+      guard !Task.isCancelled, spotifyTrack == track else { return }
       if let match = found, let song = match.track, match.ready {
         readyMatches[track.id] = match
         now = Now(spotify: track, match: song, stage: .singing, artwork: artwork)
@@ -367,7 +434,7 @@ final class SpotifyTakeover {
         guard !Task.isCancelled, spotifyTrack == track else { return }
         if match.ready, let song = match.track {
           readyMatches[track.id] = match
-          takeOver(track, with: song, artwork: artwork)
+          await takeOver(track, with: song, artwork: artwork)
         } else if let song = match.track {
           now = Now(spotify: track, match: song, stage: .preparing, artwork: artwork)
           status = .spotifyPlays(tr("Preparing the karaoke version of \(track.name). Spotify plays it meanwhile."))
@@ -382,9 +449,9 @@ final class SpotifyTakeover {
   }
 
   /// Spotify has been playing this song meanwhile: KKaraoke's version picks up from where it has got to.
-  private func takeOver(_ track: SpotifyTrack, with song: Track, artwork: URL?) {
-    let position = (try? SpotifyApp.position()) ?? 0
-    guard (try? holdSpotify()) != nil else { return }
+  private func takeOver(_ track: SpotifyTrack, with song: Track, artwork: URL?) async {
+    let position = (try? await web.playback())?.position ?? lastPlayback?.position ?? 0
+    guard (try? await holdSpotify()) != nil, spotifyTrack == track else { return }
     beganAt = Date()
     now = Now(spotify: track, match: song, stage: .singing, artwork: artwork)
     status = .singing(song.name)
@@ -393,7 +460,7 @@ final class SpotifyTakeover {
 
   /// Reads what Spotify has queued (once the Web API is connected), looks up the first few songs and starts preparing the
   /// ones that are not ready, and downloads the ready ones' audio, so each is there when its turn comes.
-  func refreshAhead(thenPause: Bool = false) {
+  func refreshAhead() {
     aheadTask?.cancel()
     guard isEnabled, web.isConnected else {
       ahead = []
@@ -406,33 +473,43 @@ final class SpotifyTakeover {
         var read: [SpotifyQueued] = []
         var failure: Error?
         do { read = try await web.upcoming() } catch { failure = error }
-        if thenPause, !Task.isCancelled { try? SpotifyApp.pause() } // held now; the rest can take its time
         if let failure { throw failure }
-        let queued = Array(read.prefix(5))
+        let queued = Array(read.prefix(Self.shown))
         guard !Task.isCancelled else { return }
+        // Spotify may report nothing once it is paused: the list read while it played stays, for the same song
+        if queued.isEmpty, !ahead.isEmpty, aheadFor == queueFor { return }
+        aheadFor = queueFor
         ahead = queued.map { item in
           let known = readyMatches[item.track.id]
           return Ahead(spotify: item.track, match: known?.track, stage: known == nil ? .matching : .singing, artwork: item.artwork)
         }
         aheadMessage = nil
-        for queuedItem in queued.prefix(Self.lookahead) {
-          let item = queuedItem.track
-          var match = readyMatches[item.id]
-          var couldNotCheck = false
-          if match == nil {
-            if let client = clientProvider?() {
+        room?.setSpotifyPrefetch(ahead.compactMap { $0.stage == .singing && ahead.firstIndex(of: $0).map { $0 < Self.lookahead } == true ? $0.match : nil })
+        guard let client = clientProvider?() else { return }
+        // Every song is looked up at once (a few at a time), and each row fills in as its answer arrives. Only the first
+        // few are also started on; for the rest the question is only whether they are ready.
+        let pending = queued.enumerated().filter { readyMatches[$0.element.track.id] == nil }
+        await withTaskGroup(of: LookupAnswer.self) { group in
+          // the connection limit keeps these to a few at a time
+          for (index, item) in pending {
+            let process = index < Self.lookahead
+            group.addTask {
               // an answer of "none" is a missing song; no answer at all (the network, a busy server) is not
-              do { match = try await client.matchSong(for: item, artwork: queuedItem.artwork, process: true) } catch { couldNotCheck = true }
-            } else { couldNotCheck = true }
+              LookupAnswer(id: item.track.id, match: try? await client.matchSong(for: item.track, artwork: item.artwork, process: process))
+            }
           }
-          guard !Task.isCancelled else { return }
-          if let match, match.ready { readyMatches[item.id] = match }
-          if let index = ahead.firstIndex(where: { $0.id == item.id }) {
+          for await answer in group {
+            let (id, match) = (answer.id, answer.match)
+            guard !Task.isCancelled, let index = ahead.firstIndex(where: { $0.id == id }) else { continue }
+            if let match, match.ready { readyMatches[id] = match }
             ahead[index].match = match?.track
-            ahead[index].stage = couldNotCheck ? .failed : (match?.track == nil ? .missing : (match?.ready == true ? .singing : .preparing))
+            ahead[index].stage = match == nil ? .failed
+              : match?.track == nil ? .missing
+              : match?.ready == true ? .singing
+              : (index < Self.lookahead ? .preparing : .queued)
+            if match == nil { retryAheadSoon() }
+            room?.setSpotifyPrefetch(ahead.prefix(Self.lookahead).compactMap { $0.stage == .singing ? $0.match : nil })
           }
-          if couldNotCheck { retryAheadSoon() }
-          room?.setSpotifyPrefetch(ahead.compactMap { $0.stage == .singing ? $0.match : nil })
         }
       } catch {
         guard !Task.isCancelled else { return }
@@ -465,47 +542,66 @@ final class SpotifyTakeover {
         guard let client = clientProvider?(), let match = try? await client.matchSong(for: track, artwork: artwork, process: false),
               match.ready, let ready = match.track else { continue }
         guard !Task.isCancelled, spotifyTrack == track else { return }
-        takeOver(track, with: ready, artwork: artwork)
+        await takeOver(track, with: ready, artwork: artwork)
         return
       }
     }
   }
 
-  /// Silences and pauses Spotify, remembering the volume the person had.
-  private func holdSpotify(pause: Bool = true) throws {
-    if defaults.object(forKey: Keys.volume) == nil {
-      let volume = try SpotifyApp.volume()
-      defaults.set(volume > 0 ? volume : 60, forKey: Keys.volume)
+  /// Silences and pauses Spotify, remembering the volume the person had. A device whose volume cannot be set (a phone,
+  /// say) can only be paused, which is quiet all the same.
+  private func holdSpotify(pause: Bool = true) async throws {
+    try await control {
+      let volume = (try? await web.playback())?.volume ?? lastPlayback?.volume
+      guard let volume else { try await web.pause(); return }
+      if defaults.object(forKey: Keys.volume) == nil { defaults.set(volume > 0 ? volume : 60, forKey: Keys.volume) }
+      try await web.setVolume(0)
+      if pause { try await web.pause() }
     }
-    if pause { try SpotifyApp.muteAndPause() } else { try SpotifyApp.setVolume(0) }
+  }
+
+  /// Sends something to Spotify and does not wait for it; a failure is shown.
+  private func send(_ body: @escaping (SpotifyWebAuth) async throws -> Void) {
+    Task { [weak self] in
+      guard let self else { return }
+      do { try await control { try await body(web) } } catch { status = .problem(error.localizedDescription) }
+    }
   }
 
   /// Play pressed here while nothing of ours is playing: start the song Spotify is on, instead of leaving the button dead.
   func playPressed() {
     guard isEnabled else { return }
     if let now, let held = spotifyTrack, now.spotify == held {
-      try? SpotifyApp.playPause() // Spotify is playing it itself (no karaoke version yet)
+      // Spotify is playing it itself (no karaoke version yet)
+      let playing = lastPlayback?.isPlaying == true
+      send { playing ? try await $0.pause() : try await $0.play() }
     } else if let now {
       begin(now.spotify, artwork: now.artwork) // Spotify is paused on it
     } else {
-      try? SpotifyApp.play() // Spotify has nothing: its announcement brings the song
+      send { try await $0.play() } // Spotify has nothing: what it starts is picked up by the next poll
+      pollSoon = true
     }
   }
 
   /// No karaoke version: Spotify plays this one itself.
   private func letSpotifyPlay() {
-    restoreVolume()
-    try? SpotifyApp.play()
+    Task { [weak self] in
+      guard let self else { return }
+      await restoringVolume()
+      try? await control { try await web.play() }
+    }
   }
 
   /// Moves on to Spotify's next song: the Next button, and the end of a song. There is no queue of our own to consult.
   @discardableResult
   func skip() -> Bool {
-    guard isEnabled else { return false }
-    do { try SpotifyApp.next() } catch {
-      status = .problem(error.localizedDescription)
-      return false
+    guard isEnabled, web.isConnected, web.canControl else { return false }
+    send {
+      try await $0.next()
+      // Whether a paused Spotify starts the song it skips to varies, and the next poll needs it playing to see it.
+      try? await $0.play()
     }
+    pollSoon = true
     return true
   }
 }

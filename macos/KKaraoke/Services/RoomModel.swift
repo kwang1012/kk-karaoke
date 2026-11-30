@@ -834,6 +834,7 @@ final class RoomModel {
             let before = queue[index].status
             queue[index].status = status
             queue[index].progress = status == "ready" ? nil : progress
+            queue[index].stages = status == "ready" ? nil : (data["stages"]?.decoded([String: String].self) ?? queue[index].stages)
             if status != "ready", status != "failed", status != "error" { onProcessing?() }
             if status == "ready", before != nil, before != "ready" { onSongReady?(queue[index]) }
         }

@@ -1632,7 +1632,23 @@
         }
       }
     },
-    "Hide lyrics" : {},
+    "Hide lyrics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏歌词"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏歌詞"
+          }
+        }
+      }
+    },
     "Hide melody" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5968,16 +5984,16 @@
     "Sing what Spotify plays" : {
       "extractionState" : "manual",
       "localizations" : {
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "演唱 Spotify 正在播放的歌曲"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "演唱 Spotify 正在播放的歌曲"
+            "value" : "演唱 Spotify 播放的歌"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演唱 Spotify 播放的歌"
           }
         }
       }
@@ -6317,7 +6333,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "收尾中"
+            "value" : "即將完成"
           }
         }
       }
@@ -6454,6 +6470,363 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌詞時間"
+          }
+        }
+      }
+    },
+    "This Mac only. Double-click to reset." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅限这台 Mac。双击重置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅限這台 Mac。按兩下重置。"
+          }
+        }
+      }
+    },
+    "The output device isn't responding." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输出装置没有响应。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出裝置沒有回應。"
+          }
+        }
+      }
+    },
+    "That output" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该输出装置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該輸出裝置"
+          }
+        }
+      }
+    },
+    "%@ isn't responding. Switched back to System Default." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@没有响应，已切换回系统默认。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@沒有回應，已切換回系統預設。"
+          }
+        }
+      }
+    },
+    "Preparing this song" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备这首歌"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備這首歌"
+          }
+        }
+      }
+    },
+    "Couldn't prepare this song" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法准备这首歌"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法準備這首歌"
+          }
+        }
+      }
+    },
+    "Skip to the next song" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳到下一首"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳到下一首"
+          }
+        }
+      }
+    },
+    "Starts on its own when it's ready · %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备好后会自动播放 · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備好後會自動播放 · %@"
+          }
+        }
+      }
+    },
+    "Connect Spotify to sing along." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接 Spotify 才能跟着唱。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接 Spotify 才能跟著唱。"
+          }
+        }
+      }
+    },
+    "Reconnect Spotify so KKaraoke can pause it and skip songs." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新连接 Spotify，KKaraoke 才能暂停和切歌。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請重新連接 Spotify，KKaraoke 才能暫停和切歌。"
+          }
+        }
+      }
+    },
+    "Spotify is not playing anywhere. Start a song in Spotify." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotify 没有在任何装置上播放。请在 Spotify 播放一首歌。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotify 沒有在任何裝置上播放。請在 Spotify 播放一首歌。"
+          }
+        }
+      }
+    },
+    "Spotify only lets Premium accounts be controlled by other apps." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotify 只允许其他应用控制 Premium 帐号。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotify 只允許其他 App 控制 Premium 帳號。"
+          }
+        }
+      }
+    },
+    "Reconnect Spotify" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新连接 Spotify"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新連接 Spotify"
+          }
+        }
+      }
+    },
+    "KKaraoke is following Spotify, on any device. Spotify chooses the songs: play, skip or pick them there. Each one plays here without the vocals once its karaoke version is ready." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KKaraoke 正在跟随 Spotify，不限装置。歌曲由 Spotify 决定：请在那里播放、切歌或选歌。每首歌的卡拉 OK 版本准备好后，会在这里无人声播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KKaraoke 正在跟隨 Spotify，不限裝置。歌曲由 Spotify 決定：請在那裡播放、切歌或選歌。每首歌的卡拉 OK 版本準備好後，會在這裡無人聲播放。"
+          }
+        }
+      }
+    },
+    "Stop following Spotify" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止跟随 Spotify"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止跟隨 Spotify"
+          }
+        }
+      }
+    },
+    "Follow Spotify" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随 Spotify"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨 Spotify"
+          }
+        }
+      }
+    },
+    "Start a song in Spotify." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Spotify 播放一首歌。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在 Spotify 播放一首歌。"
+          }
+        }
+      }
+    },
+    "Spotify reports nothing playing. Press play in Spotify." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotify 回报目前没有播放。请在 Spotify 按下播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotify 回報目前沒有播放。請在 Spotify 按下播放。"
+          }
+        }
+      }
+    },
+    "No karaoke version" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有卡拉 OK 版本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有卡拉 OK 版本"
+          }
+        }
+      }
+    },
+    "Couldn't check. Trying again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查，正在重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法檢查，正在重試。"
+          }
+        }
+      }
+    },
+    "Preparing the karaoke version" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备卡拉 OK 版本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備卡拉 OK 版本"
           }
         }
       }

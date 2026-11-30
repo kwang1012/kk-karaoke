@@ -62,6 +62,7 @@ private enum JamSheet: String, Identifiable {
 struct RootView: View {
   @Environment(AppModel.self) private var model
   @Environment(RoomModel.self) private var room
+  @Environment(SpotifyTakeover.self) private var spotify
   @Environment(\.openWindow) private var openWindow
   @State private var navigation = AppNavigation()
   private var section: AppSection { navigation.location.section }
@@ -119,7 +120,13 @@ struct RootView: View {
           )
           .frame(width: queueWidth)
           .clipShape(RoundedRectangle(cornerRadius: 16))
-          .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.08)) }
+          .overlay {
+            // green while Spotify is followed, so it is plain that the queue is Spotify's
+            RoundedRectangle(cornerRadius: 16)
+              .strokeBorder(spotify.isEnabled ? AppTheme.spotify : .primary.opacity(0.08), lineWidth: spotify.isEnabled ? 2 : 1)
+          }
+          .shadow(color: AppTheme.spotify.opacity(spotify.isEnabled ? 0.25 : 0), radius: 10)
+          .animation(.easeOut(duration: 0.2), value: spotify.isEnabled)
           .overlay(alignment: .leading) {
             Color.clear.frame(width: 12).contentShape(Rectangle()).offset(x: -10)
               .stableCursor(.columnResize)
@@ -139,7 +146,7 @@ struct RootView: View {
         VStack(spacing: 0) {
           RoomBanner()
           PlayerBar(
-            onNowPlaying: { navigate(.lyrics) }, onQueue: { showQueue.toggle() },
+            onQueue: { showQueue.toggle() },
             onToggleLyrics: {
               navigation.toggleLyrics()
               searchFocused = section == .search
@@ -268,6 +275,17 @@ struct RootView: View {
       .padding(.horizontal, 8)
       Spacer(minLength: 0)
       UpdateIndicator()
+      Button {
+        spotify.isEnabled.toggle()
+        if spotify.isEnabled { showQueue = true }
+      } label: {
+        SpotifyGlyph(size: 20, filled: spotify.isEnabled)
+      }
+      .buttonStyle(WebIconButtonStyle())
+      .background(spotify.isEnabled ? AppTheme.spotify.opacity(0.15) : .clear, in: Circle())
+      .help(spotify.isEnabled ? "Stop following Spotify" : "Sing what Spotify plays")
+      .accessibilityLabel("Follow Spotify").accessibilityValue(spotify.isEnabled ? "On" : "Off")
+      .accessibilityAddTraits(spotify.isEnabled ? .isSelected : [])
       Button {
         openWindow(id: "tv")
       } label: {

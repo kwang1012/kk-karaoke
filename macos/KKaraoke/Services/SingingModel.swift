@@ -58,8 +58,11 @@ final class SingingModel {
       if micOn { Task { await restartMic() } }
     }
   }
+  /// Why the chosen output was dropped, shown beside the output list.
+  var outputNotice: String?
   var outputUID: String {
     didSet {
+      if outputUID != oldValue, !outputUID.isEmpty { outputNotice = nil }
       save(outputUID, Keys.outputUID)
       applyOutput()
     }
@@ -115,6 +118,12 @@ final class SingingModel {
     self.player = player
     clientProvider = client
     player.onTrackChange = { [weak self] in self?.wake() }
+    player.onOutputFailed = { [weak self] _ in
+      guard let self else { return }
+      let name = outputs.first { $0.uid == outputUID }?.name ?? tr("That output")
+      outputNotice = tr("\(name) isn't responding. Switched back to System Default.")
+      outputUID = ""
+    }
     if !outputUID.isEmpty { applyOutput() }
   }
 

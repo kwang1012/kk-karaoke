@@ -105,6 +105,8 @@ final class PlayerModel {
     /// Start by itself when the stems have arrived: set by play, and by a play pressed while they are still coming.
     private var autoplayWhenReady = false
     private var waitingForProcessing = false
+    /// The song is on the server's list but not separated yet; it plays by itself once it is.
+    var isWaitingForProcessing: Bool { waitingForProcessing }
     private var processingFinishedDuringLoad = false
 
     private let stems = StemPlayer()
@@ -135,8 +137,15 @@ final class PlayerModel {
             self?.onEnded?()
         }
         stems.onStartFailure = { [weak self] message in
-            self?.isPlaying = false
-            self?.status = .failed(message)
+            guard let self else { return }
+            isPlaying = false
+            if usesCustomOutput, let onOutputFailed {
+                // Like other players: an output that won't play falls back to the system default instead of leaving
+                // the song stuck.
+                onOutputFailed(message)
+            } else {
+                status = .failed(message)
+            }
         }
     }
 
@@ -405,11 +414,24 @@ final class PlayerModel {
     func setOutputDevice(_ device: AudioDevice?) {
         let resume = isPlaying
         let position = stems.currentTime
-        do {
-            try stems.setOutputDevice(device)
-            if stems.isLoaded { try stems.seek(to: position); if resume { try stems.play(); isPlaying = true } else { isPlaying = false } }
-        } catch { status = .failed(error.localizedDescription) }
+        usesCustomOutput = device != nil
+        stems.setOutputDevice(device) { [weak self] error in
+            guard let self else { return }
+            if let error {
+                isPlaying = false
+                if usesCustomOutput, let onOutputFailed { onOutputFailed(error.localizedDescription) } else { status = .failed(error.localizedDescription) }
+                return
+            }
+            do {
+                if stems.isLoaded { try stems.seek(to: position); if resume { try stems.play(); isPlaying = true } else { isPlaying = false } }
+            } catch { status = .failed(error.localizedDescription) }
+        }
     }
+
+    /// Set while a chosen output (not the system default) is in use.
+    private var usesCustomOutput = false
+    /// Called when the chosen output could not play, so the choice can go back to the system default.
+    @ObservationIgnored var onOutputFailed: ((String) -> Void)?
 
     // MARK: Loading
 

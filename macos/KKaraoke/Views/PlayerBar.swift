@@ -12,9 +12,9 @@ struct PlayerBar: View {
   @State private var scrubbing: Double?
   @State private var dragging = false
   @State private var showMixer = false
+  @State private var hoveringSong = false
   @Environment(\.openWindow) private var openWindow
   @Environment(\.dismissWindow) private var dismissWindow
-  var onNowPlaying: () -> Void = {}
   var onQueue: () -> Void = {}
   var onToggleLyrics: () -> Void = {}
   var queueOpen = false
@@ -24,7 +24,7 @@ struct PlayerBar: View {
     @Bindable var player = player
     GeometryReader { geometry in
       HStack(spacing: 16) {
-        Button(action: onNowPlaying) {
+        Button(action: onToggleLyrics) {
           HStack(spacing: 12) {
             Artwork(url: player.track?.artworkURL, size: 40, radius: 8)
             VStack(alignment: .leading, spacing: 3) {
@@ -38,9 +38,19 @@ struct PlayerBar: View {
             }
             Spacer(minLength: 0)
           }
-          .contentShape(Rectangle())
+          .padding(6)
+          .background(
+            lyricsOpen ? AppTheme.accent.opacity(0.14) : Color.primary.opacity(hoveringSong ? 0.08 : 0),
+            in: RoundedRectangle(cornerRadius: 12)
+          )
+          .contentShape(RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.plain).stableCursor(.link).help("Open lyrics").frame(maxWidth: .infinity)
+        .buttonStyle(.plain).stableCursor(.link).frame(maxWidth: .infinity)
+        .onHover { hoveringSong = $0 }
+        .animation(.easeOut(duration: 0.12), value: hoveringSong)
+        .help(lyricsOpen ? "Hide lyrics" : "Show lyrics")
+        .accessibilityLabel("Lyrics").accessibilityValue(lyricsOpen ? "On" : "Off")
+        .accessibilityAddTraits(lyricsOpen ? .isSelected : [])
 
         VStack(spacing: 4) {
           HStack(spacing: 12) {
@@ -80,17 +90,6 @@ struct PlayerBar: View {
         .frame(width: min(560, max(320, geometry.size.width * 0.4)))
 
         HStack(spacing: 2) {
-          Button(action: onToggleLyrics) { LucideIcon("mic-vocal") }
-            .buttonStyle(WebIconButtonStyle())
-            .foregroundStyle(lyricsOpen ? AppTheme.accent : .primary)
-            .background(lyricsOpen ? AppTheme.accent.opacity(0.12) : .clear, in: Circle())
-            .overlay(alignment: .bottom) {
-              if lyricsOpen { Circle().fill(AppTheme.accent).frame(width: 4, height: 4) }
-            }
-            .help(lyricsOpen ? "Hide lyrics" : "Show lyrics")
-            .accessibilityLabel("Lyrics")
-            .accessibilityValue(lyricsOpen ? "On" : "Off")
-            .accessibilityAddTraits(lyricsOpen ? .isSelected : [])
           Button {
             player.perform(.toggleVocal)
           } label: {
@@ -288,17 +287,12 @@ struct ReportLyricsButton: View {
 
 struct MixerView: View {
   @State private var showOutputs = false
-  @AppStorage(PlayerModel.duetEarlyKey) private var duetEarlyMs = 0.0
   @Environment(PlayerModel.self) private var player
-  @Environment(SingingModel.self) private var singing
 
   var body: some View {
     @Bindable var player = player
-    @Bindable var singing = singing
     VStack(alignment: .leading, spacing: 14) {
-      LabeledContent("Volume") { Slider(value: $player.masterVolume, in: 0...1).stableCursor(.link) }
       LabeledContent("Original vocal") { Slider(value: $player.vocalVolume, in: 0...1).stableCursor(.link) }
-      LabeledContent("Instrumental") { Slider(value: $player.instrumentalVolume, in: 0...1).stableCursor(.link) }
       LabeledContent("Key") {
         HStack(spacing: 4) {
           Button {
@@ -321,33 +315,15 @@ struct MixerView: View {
       }
       Divider()
       LabeledContent("Lyrics timing") {
-        Slider(value: $player.lyricsLead, in: -1.5...1.5).stableCursor(.link)
-      }
-      Text(
-        "On this Mac only. Positive shows the lyrics earlier: to read ahead, or when the screen is slower than the sound. Negative shows them later: Bluetooth and AirPlay speakers play late, so lyrics look early."
-      )
-      .font(.caption).foregroundStyle(.secondary)
-      LabeledContent("Duet sync") {
         HStack(spacing: 8) {
-          Slider(value: $duetEarlyMs, in: -300...300, step: 5).stableCursor(.link)
-          Text("\(Int(duetEarlyMs)) ms").font(.system(size: 12).monospacedDigit()).frame(width: 52, alignment: .trailing)
+          Slider(value: $player.lyricsLead, in: -1.5...1.5, step: 0.05).stableCursor(.link)
+          Text((player.lyricsLead > 0.001 ? "+" : "") + String(format: "%.2fs", abs(player.lyricsLead) < 0.001 ? 0 : player.lyricsLead))
+            .font(.system(size: 12).monospacedDigit()).frame(width: 52, alignment: .trailing)
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture(count: 2).onEnded { player.lyricsLead = 0 })
       }
-      Text(
-        "When singing together, start this Mac earlier if it sounds behind the others (Bluetooth, a TV), or later if it sounds ahead."
-      )
-      .font(.caption).foregroundStyle(.secondary)
-      LabeledContent("This song's timing") {
-        LyricsTimingControls()
-      }
-      Text("Saved for everyone who sings this song.").font(.caption).foregroundStyle(.secondary)
-      Divider()
-      LabeledContent("Microphone") { Slider(value: $singing.micVolume, in: 0...1).stableCursor(.link) }
-      LabeledContent("Reverb") { Slider(value: $singing.reverb, in: 0...1).stableCursor(.link) }
-      Toggle("Hear myself through the speakers", isOn: $singing.monitor).toggleStyle(AppSwitchStyle())
-      Text("Use headphones, or the microphone will pick up the speakers and squeal.").font(.caption)
-        .foregroundStyle(.secondary)
-      LabeledContent("Melody detail") { Slider(value: $singing.melodyDetail, in: 0...1).stableCursor(.link) }
+      Text("This Mac only. Double-click to reset.").font(.caption).foregroundStyle(.secondary)
       Divider()
       Button {
         showOutputs.toggle()
@@ -371,6 +347,9 @@ struct OutputDevicePicker: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("Output device").font(.system(size: 16, weight: .semibold))
         .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 8)
+      if let notice = singing.outputNotice {
+        Text(notice).font(.caption).foregroundStyle(.red).padding(.horizontal, 10).padding(.bottom, 4)
+      }
       row("System Default", icon: "laptop", uid: "")
       ForEach(singing.outputs) { row(LocalizedStringKey($0.name), icon: Self.icon($0.kind), uid: $0.uid) }
       if !singing.outputUID.isEmpty, !singing.outputs.contains(where: { $0.uid == singing.outputUID }) {

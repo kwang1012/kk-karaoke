@@ -5,20 +5,34 @@ import Testing
 
 @MainActor
 struct SpotifyTests {
-  @Test func spotifysAnnouncementIsRead() {
-    let info: [AnyHashable: Any] = [
-      "Player State": "Playing", "Track ID": "spotify:track:abc", "Name": "Song", "Artist": "Someone", "Duration": 215000,
-    ]
-    let event = SpotifyEvent(userInfo: info)
-    #expect(event?.state == .playing)
-    #expect(event?.track == SpotifyTrack(id: "spotify:track:abc", name: "Song", artist: "Someone"))
+  @Test func spotifysPlaybackIsRead() {
+    let json = """
+      {"is_playing": true, "progress_ms": 12500, "device": {"volume_percent": 40, "supports_volume": true},
+       "item": {"type": "track", "uri": "spotify:track:abc", "name": "Song", "duration_ms": 215000, "artists": [{"name": "Someone"}], "external_ids": {"isrc": "HKABC2300001"},
+                "album": {"name": "Album", "images": [{"url": "https://i.example/64", "width": 64}]}}}
+      """
+    let playback = SpotifyWebAuth.parsePlayback(Data(json.utf8))
+    #expect(playback?.isPlaying == true && playback?.volume == 40 && playback?.progress == 12.5)
+    #expect(playback?.track == SpotifyTrack(id: "spotify:track:abc", name: "Song", artist: "Someone"))
+    #expect(playback?.track?.isrc == "HKABC2300001")
+    #expect(playback?.track?.duration == 215 && playback?.artwork?.absoluteString == "https://i.example/64")
   }
 
-  @Test func aStoppedSpotifyHasNoSong() {
-    let event = SpotifyEvent(userInfo: ["Player State": "Stopped"])
-    #expect(event?.state == .stopped && event?.track == nil)
-    #expect(SpotifyEvent(userInfo: ["Player State": "Dancing"]) == nil)
-    #expect(SpotifyEvent(userInfo: nil) == nil)
+  @Test func aDeviceThatCannotSetItsVolumeReportsNone() {
+    let json = #"{"is_playing": false, "device": {"volume_percent": 100, "supports_volume": false}, "item": {"type": "track", "uri": "u", "name": "N"}}"#
+    #expect(SpotifyWebAuth.parsePlayback(Data(json.utf8))?.volume == nil)
+  }
+
+  @Test func anEpisodeHasNoKaraokeVersion() {
+    let json = #"{"is_playing": true, "item": {"type": "episode", "uri": "spotify:episode:e", "name": "Talk"}}"#
+    #expect(SpotifyWebAuth.parsePlayback(Data(json.utf8))?.track == nil)
+  }
+
+  @Test func theSongMovesOnWhilePlaying() {
+    let playing = SpotifyPlayback(isPlaying: true, track: nil, artwork: nil, progress: 10, readAt: Date(timeIntervalSinceNow: -3), volume: nil)
+    #expect(abs(playing.position - 13) < 0.5)
+    let paused = SpotifyPlayback(isPlaying: false, track: nil, artwork: nil, progress: 10, readAt: Date(timeIntervalSinceNow: -3), volume: nil)
+    #expect(paused.position == 10)
   }
 
   @Test func followingSpotifyHasNoQueueOfItsOwn() {
@@ -70,6 +84,7 @@ struct SpotifyWebTests {
     #expect(url?.host == "accounts.spotify.com")
     #expect(value("redirect_uri") == "kkaraoke://spotify" && value("code_challenge_method") == "S256" && value("state") == "s")
     #expect(value("scope")?.contains("user-read-playback-state") == true)
+    #expect(value("scope")?.contains("user-modify-playback-state") == true)
   }
 
   @Test func theQueueKeepsOnlyTracks() {
@@ -96,11 +111,10 @@ struct SpotifyWebTests {
 
 
 @Suite("Spotify songs") struct SpotifyTrackTests {
-  @Test("the length is whatever Spotify reports in milliseconds, and does not make two readings of a song differ")
+  @Test("the length does not make two readings of a song differ")
   func length() {
-    let event = SpotifyEvent(userInfo: ["Player State": "Playing", "Track ID": "t", "Name": "N", "Artist": "A", "Duration": NSNumber(value: 216_000)])
-    #expect(event?.track?.duration == 216)
-    #expect(event?.track == SpotifyTrack(id: "t", name: "N", artist: "A"))
+    #expect(SpotifyTrack(id: "t", name: "N", artist: "A", duration: 216)?.duration == 216)
+    #expect(SpotifyTrack(id: "t", name: "N", artist: "A", duration: 216) == SpotifyTrack(id: "t", name: "N", artist: "A"))
     #expect(SpotifyTrack(id: "t", name: "N", artist: "A", duration: 0)?.duration == nil)
   }
 

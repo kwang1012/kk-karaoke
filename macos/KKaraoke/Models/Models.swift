@@ -62,6 +62,9 @@ struct Track: Codable, Hashable, Identifiable, Sendable {
     /// How far the server is with processing it: "ready", or the stage it is at.
     var status: String?
     var progress: Double?
+    /// Each processing stage ("lyrics", "audio", "vocals", "saving", "polishing") as "pending", "running", "done" or
+    /// "error". Several run at once; `status` is only whichever of them the server names.
+    var stages: [String: String]?
     /// Suggested by the server to keep the queue going, not ordered by anyone. Songs people order are queued ahead of these.
     var recommended = false
 
@@ -95,6 +98,7 @@ struct Track: Codable, Hashable, Identifiable, Sendable {
         orderedBy = try? c.decodeIfPresent(User.self, forKey: .orderedBy)
         status = try c.decodeIfPresent(String.self, forKey: .status)
         progress = try c.decodeIfPresent(Double.self, forKey: .progress)
+        stages = try? c.decodeIfPresent([String: String].self, forKey: .stages)
         recommended = try c.decodeIfPresent(Bool.self, forKey: .recommended) ?? false
     }
 

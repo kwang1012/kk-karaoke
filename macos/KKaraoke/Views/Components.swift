@@ -10,6 +10,8 @@ enum AppTheme {
   static let background = adaptive(0xf5f4f0, 0x09090c)
   static let card = adaptive(0xffffff, 0x131318)
   static let popover = adaptive(0xffffff, 0x232329)
+  /// Spotify's own green: what marks "following Spotify" as on.
+  static let spotify = Color(red: 0x1d / 255, green: 0xb9 / 255, blue: 0x54 / 255)
 
   private static func adaptive(_ light: Int, _ dark: Int) -> Color {
     Color(
@@ -349,5 +351,18 @@ struct PinButton: View {
       }
     }
     .frame(width: 24)
+  }
+}
+
+/// Spotify's own mark, from the app's brand assets: green when on, plain when off.
+struct SpotifyGlyph: View {
+  var size: CGFloat = 20
+  var filled = true
+
+  var body: some View {
+    Image("brand-spotify").renderingMode(.template).resizable().scaledToFit()
+      .frame(width: size, height: size)
+      .foregroundStyle(filled ? AppTheme.spotify : Color.secondary)
+      .accessibilityHidden(true)
   }
 }

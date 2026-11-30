@@ -3,6 +3,7 @@ import SwiftUI
 struct NowPlayingView: View {
   @Environment(PlayerModel.self) private var player
   @Environment(SingingModel.self) private var singing
+  @Environment(RoomModel.self) private var room
   var fullscreen = false
   var active = true
   var onToggleFullscreen: () -> Void = {}
@@ -114,6 +115,11 @@ struct NowPlayingView: View {
   @ViewBuilder private func lyrics(fontSize: CGFloat) -> some View {
     if player.track == nil {
       LyricsMessage(text: "Start playing a track!")
+    } else if player.isWaitingForProcessing, let track = player.track {
+      // the room's copy carries the live stage; the player's was fixed when the song was chosen
+      let live = room.currentTrack?.isSameEntry(as: track) == true ? room.currentTrack : nil
+      ProcessingPanel(track: track, stage: SongStage(status: (live ?? track).status, progress: (live ?? track).progress),
+                      stages: (live ?? track).stages)
     } else {
       switch player.lyrics {
       case .none, .loading: LyricsSkeleton()
@@ -289,3 +295,132 @@ struct LyricsSkeleton: View {
     .accessibilityLabel("Loading…")
   }
 }
+
+
+/// A song that is playing now but not processed yet: what the server is doing, as the steps it runs. Lyrics and audio
+/// go at the same time, so they are separate rows rather than one sequence.
+struct ProcessingPanel: View {
+  @Environment(PlayerModel.self) private var player
+  var track: Track
+  var stage: SongStage
+  var stages: [String: String]?
+  @State private var pulse = false
+  @State private var since = Date()
+
+  private enum Step { case pending, running, done, error }
+
+  private var status: String? { if case .working(let s, _) = stage { s } else { nil } }
+  private var progress: Double? { if case .working(_, let p) = stage { p } else { nil } }
+  private var failed: Bool { status == "failed" || status == "error" }
+
+  /// The state of one row, from the server's per-stage report; before it arrives, from the one status it names.
+  private func step(_ names: [String], legacy: Set<String>) -> Step {
+    if let stages {
+      let states = names.map { stages[$0] ?? "done" }
+      if states.contains("error") { return .error }
+      if states.contains("running") { return .running }
+      return states.allSatisfy { $0 == "done" } ? .done : .pending
+    }
+    return status.map { legacy.contains($0) } == true ? .running : .pending
+  }
+
+  private var rows: [(title: String, step: Step, progress: Double?)] {
+    let vocals = step(["vocals"], legacy: ["separating", "processing"])
+    return [
+      (tr("Finding lyrics"), step(["lyrics"], legacy: ["downloading_lyrics", "transcribing"]), nil),
+      (tr("Downloading audio"), step(["audio"], legacy: ["downloading", "downloading_audio"]), nil),
+      (tr("Removing vocals"), vocals, vocals == .running ? progress : nil),
+      (tr("Finishing up"), step(["saving", "polishing"], legacy: ["finishing"]), nil),
+    ]
+  }
+
+  var body: some View {
+    VStack(spacing: 22) {
+      ZStack {
+        Circle().fill(.white.opacity(pulse ? 0.14 : 0.04)).frame(width: 190, height: 190)
+          .scaleEffect(pulse ? 1.08 : 0.94)
+        Artwork(url: track.artworkURL, size: 132, radius: 18).shadow(radius: 18, y: 8)
+      }
+      .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: pulse)
+      VStack(spacing: 4) {
+        Text(track.name).font(.title2.weight(.bold)).lineLimit(2).multilineTextAlignment(.center)
+        ArtistLine(track: track)
+      }
+      Text(failed ? "Couldn't prepare this song" : "Preparing this song").font(.headline)
+      if !failed {
+        VStack(alignment: .leading, spacing: 10) {
+          ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+            HStack(spacing: 10) {
+              icon(row.step).frame(width: 18, height: 18)
+              Text(row.title).opacity(row.step == .pending ? 0.5 : 1)
+              Spacer(minLength: 12)
+              if let progress = row.progress {
+                ProgressView(value: min(max(progress, 0), 1)).frame(width: 90)
+                Text("\(Int(min(max(progress, 0), 1) * 100))%").monospacedDigit().frame(width: 40, alignment: .trailing)
+              }
+            }
+            .font(.callout)
+          }
+        }
+        .frame(width: 320)
+        .animation(.easeOut(duration: 0.25), value: rows.map { "\($0.step)" })
+        TimelineView(.periodic(from: since, by: 1)) { context in
+          let seconds = Int(context.date.timeIntervalSince(since))
+          Text("Starts on its own when it's ready · \(seconds / 60):\(String(format: "%02d", seconds % 60))")
+            .font(.callout.monospacedDigit()).opacity(0.7)
+        }
+      }
+      Button {
+        player.perform(.next)
+      } label: {
+        Label("Skip to the next song", lucide: "skip-forward")
+      }
+      .buttonStyle(.secondary)
+    }
+    .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onAppear { pulse = true }
+    .accessibilityElement(children: .combine)
+  }
+
+  @ViewBuilder private func icon(_ step: Step) -> some View {
+    switch step {
+    case .pending: Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1.5).frame(width: 14, height: 14)
+    case .running: ProgressView().controlSize(.small)
+    case .done: LucideIcon("check", size: 16).foregroundStyle(.green)
+    case .error: LucideIcon("x", size: 16).foregroundStyle(.red)
+    }
+  }
+}
+
+#if DEBUG
+/// Steps through the stages on a timer, so the panel can be seen without waiting for the server.
+private struct ProcessingPanelDemo: View {
+  private typealias S = [String: String]
+  private static let frames: [(String, Double?, S)] = [
+    ("submitted", nil, ["lyrics": "pending", "audio": "pending", "vocals": "pending", "saving": "pending", "polishing": "pending"]),
+    ("downloading_audio", nil, ["lyrics": "running", "audio": "running", "vocals": "pending", "saving": "pending", "polishing": "pending"]),
+    ("downloading_audio", nil, ["lyrics": "done", "audio": "running", "vocals": "pending", "saving": "pending", "polishing": "pending"]),
+    ("separating", 0.15, ["lyrics": "done", "audio": "done", "vocals": "running", "saving": "pending", "polishing": "pending"]),
+    ("separating", 0.6, ["lyrics": "done", "audio": "done", "vocals": "running", "saving": "pending", "polishing": "pending"]),
+    ("finishing", nil, ["lyrics": "done", "audio": "done", "vocals": "done", "saving": "running", "polishing": "running"]),
+    ("error", nil, ["lyrics": "done", "audio": "done", "vocals": "error", "saving": "pending", "polishing": "pending"]),
+  ]
+  @State private var index = 0
+
+  var body: some View {
+    let (status, progress, stages) = Self.frames[index]
+    ProcessingPanel(track: Track(id: "demo", name: "Demo Song", artists: [Artist(name: "Demo Artist")]),
+                    stage: SongStage(status: status, progress: progress), stages: stages)
+      .environment(PlayerModel())
+      .background(Color(red: 0.12, green: 0.1, blue: 0.2)).foregroundStyle(.white)
+      .task {
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(2.5))
+          index = (index + 1) % Self.frames.count
+        }
+      }
+  }
+}
+
+#Preview("Processing panel (cycles through stages)") { ProcessingPanelDemo().frame(width: 700, height: 560) }
+#endif

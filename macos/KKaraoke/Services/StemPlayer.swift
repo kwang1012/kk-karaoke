@@ -33,7 +33,10 @@ final class StemPlayer {
     var onStartFailure: ((String) -> Void)?
     private let starter = DispatchQueue(label: "stem-player.start", qos: .userInitiated)
     /// A start is waiting on the output (it can take a while on AirPlay): the song cannot be moving yet.
-    private var starting = false
+    private var starting = false { didSet { if starting { startingSince = ProcessInfo.processInfo.systemUptime } } }
+    private var startingSince: TimeInterval = 0
+    /// How long an output may take to begin before it counts as unusable.
+    private static let startTimeout: TimeInterval = 8
 
     init() {
         engine.attach(vocalNode)
@@ -64,6 +67,11 @@ final class StemPlayer {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, self.isPlaying else { return }
                 let now = ProcessInfo.processInfo.systemUptime
+                if self.starting, now - self.startingSince > Self.startTimeout {
+                    self.halt()
+                    self.onStartFailure?(tr("The output device isn't responding."))
+                    return
+                }
                 guard now > self.healthyAfter, !self.starting else { self.watched = nil; continue }
                 let time = self.currentTime
                 defer { self.watched = (time, now) }
@@ -97,12 +105,28 @@ final class StemPlayer {
     }
 
     /// Plays through `device` (nil is the system's default output). Playback stops where it is; call `play` to go on.
-    func setOutputDevice(_ device: AudioDevice?) throws {
-        guard let id = device?.id ?? AudioDevices.defaultOutputID() else { return }
+    /// Switching the device waits on the hardware, which an unusable one can do indefinitely, so it runs on the start
+    /// queue and `completion` (on the main thread) reports how it went.
+    func setOutputDevice(_ device: AudioDevice?, completion: @escaping @MainActor (Error?) -> Void) {
         pause()
-        engine.stop()
-        try engine.outputNode.auAudioUnit.setDeviceID(id)
-        if isLoaded { engine.prepare() }
+        guard let id = device?.id ?? AudioDevices.defaultOutputID() else { completion(nil); return }
+        let engine = engine, loaded = isLoaded
+        generation += 1
+        starting = true
+        let generation = generation
+        starter.async { [weak self] in
+            var failure: Error?
+            engine.stop()
+            do {
+                try engine.outputNode.auAudioUnit.setDeviceID(id)
+                if loaded { engine.prepare() }
+            } catch { failure = error }
+            Task { @MainActor in
+                guard let self, self.generation == generation else { return }
+                self.starting = false
+                completion(failure)
+            }
+        }
     }
 
     /// Raises (or lowers) the song by `semitone` semitones, playing or not.

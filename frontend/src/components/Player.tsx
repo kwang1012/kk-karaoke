@@ -74,18 +74,18 @@ export const Player = () => {
   const fetchRoom = useRoomStore((state) => state.fetchRoom);
   const activeRoomId = useActiveRoomId();
   const songStatus = useTrackStore((state) => state.songStatus);
-  const { isOwner, isRoomOwner } = useJam();
+  const { isPlayer, isOwner } = useJam();
   const showVideo = useSettingStore((state) => state.showVideo);
   const showMelody = useSettingStore((state) => state.showMelody);
   // one player per room: this tab competes for it (see store/playerTab.ts)
-  useEffect(() => claimPlayerTab(isRoomOwner ? activeRoomId : null), [activeRoomId, isRoomOwner]);
+  useEffect(() => claimPlayerTab(isOwner ? activeRoomId : null), [activeRoomId, isOwner]);
   // the track whose stems this tab has loaded or is loading (guests never load any)
   const audioLoadedFor = useRef<string | null>(null);
   const loadedFor = useRef<string | null>(null);
   const loadedAsOwner = useRef<boolean | null>(null);
   const loadVersion = useRef(0);
-  const latest = useRef({ activeRoomId, isOwner, queueIdx, trackId: currentTrack?.id, syncedPlayer, playAudio });
-  latest.current = { activeRoomId, isOwner, queueIdx, trackId: currentTrack?.id, syncedPlayer, playAudio };
+  const latest = useRef({ activeRoomId, isPlayer, queueIdx, trackId: currentTrack?.id, syncedPlayer, playAudio });
+  latest.current = { activeRoomId, isPlayer, queueIdx, trackId: currentTrack?.id, syncedPlayer, playAudio };
   useEffect(() => () => { ++loadVersion.current; }, []);
   const {
     data: { index, tracks },
@@ -124,7 +124,7 @@ export const Player = () => {
         if (typeof data?.hz === 'number') setRemotePitch(data.hz);
         return;
       }
-      if (action == 'update' && isOwner) return; // the player is the source of updates; its other tabs follow them
+      if (action == 'update' && isPlayer) return; // the player is the source of updates; its other tabs follow them
       // in a duet every device follows the shared clock; the room player is silent and its reports say nothing
       if (action == 'update' && useDuetStore.getState().duet) return;
       if (action == 'update') {
@@ -153,11 +153,11 @@ export const Player = () => {
         switch (op) {
           case 'play':
             playAudio(true);
-            if (isOwner) sendMessage({ type: 'jam', action: 'update', force: true, roomId: activeRoomId, data: { playing: usePlayerStore.getState().playing } });
+            if (isPlayer) sendMessage({ type: 'jam', action: 'update', force: true, roomId: activeRoomId, data: { playing: usePlayerStore.getState().playing } });
             break;
           case 'pause':
             pauseAudio(true);
-            if (isOwner) sendMessage({ type: 'jam', action: 'update', force: true, roomId: activeRoomId, data: { playing: false } });
+            if (isPlayer) sendMessage({ type: 'jam', action: 'update', force: true, roomId: activeRoomId, data: { playing: false } });
             break;
           case 'next': {
             // a skip that names its song lands there; hearing it again (or after the queue already moved) does nothing
@@ -175,9 +175,9 @@ export const Player = () => {
           case 'seek':
             const seekTime = data.seekTime;
             if (seekTime === undefined) break; // seeking to 0 is valid
-            if (!isOwner && !seekSync.acceptsControl(activeRoomId, data.seekRequestId)) break;
+            if (!isPlayer && !seekSync.acceptsControl(activeRoomId, data.seekRequestId)) break;
             seek(seekTime, true);
-            if (isOwner) sendMessage({
+            if (isPlayer) sendMessage({
               type: 'jam', action: 'update', force: true, roomId: activeRoomId,
               data: { currentTime: usePlayerStore.getState().progress, seekRequestId: data.seekRequestId },
             });
@@ -187,12 +187,12 @@ export const Player = () => {
             break;
           case 'setShowMelody':
             // as with the video, only the screen that plays decides what it shows
-            if (isOwner) useSettingStore.getState().setShowMelody(!!data.value);
+            if (isPlayer) useSettingStore.getState().setShowMelody(!!data.value);
             usePlayerStore.getState().setHostShowMelody(!!data.value);
             break;
           case 'setShowVideo':
             // only the screen that plays decides what it shows
-            if (isOwner) useSettingStore.getState().setShowVideo(!!data.value);
+            if (isPlayer) useSettingStore.getState().setShowVideo(!!data.value);
             setHostShowVideo(!!data.value);
             break;
           case 'setVolume':
@@ -218,10 +218,10 @@ export const Player = () => {
   // sent while offline were never delivered.
   const connected = useWebSocketStore((state) => state.connected);
   useEffect(() => {
-    if (!connected || isOwner || activeRoomId === 'default') return;
+    if (!connected || isPlayer || activeRoomId === 'default') return;
     refetchQueue();
     fetchRoom(activeRoomId).then((room) => {
-      if (!room || latest.current.isOwner || latest.current.activeRoomId !== activeRoomId) return;
+      if (!room || latest.current.isPlayer || latest.current.activeRoomId !== activeRoomId) return;
       if (typeof room.playing === 'boolean') setPlaying(room.playing);
       if (typeof room.currentTime === 'number' && !usePlayerStore.getState().seeking && seekSync.accepts(activeRoomId)) setProgress(room.currentTime);
       if (typeof room.volume === 'number') setVolume(room.volume, true);
@@ -232,7 +232,7 @@ export const Player = () => {
       if (room.duration > 0) setDuration(room.duration);
       if (typeof room.pitchShift === 'boolean') setHostPitchShift(room.pitchShift);
     });
-  }, [connected, activeRoomId, isOwner]);
+  }, [connected, activeRoomId, isPlayer]);
 
   // The first song into an empty queue starts by itself. The server says so with the song, so this holds whatever
   // order the screens hear things in; the song plays as soon as it has loaded (see the end of `load`).
@@ -255,7 +255,7 @@ export const Player = () => {
     const player = enabledPitchShift ? new ShiftedAudioPlayer() : new SyncedAudioPlayer();
     player.onPlaybackChange = (running) => {
       const state = usePlayerStore.getState();
-      if (latest.current.isOwner && state.syncedPlayer === player) {
+      if (latest.current.isPlayer && state.syncedPlayer === player) {
         state.setPlaying(running && state.playbackReady && !state.loading);
       }
     };
@@ -294,11 +294,11 @@ export const Player = () => {
   }, [syncedPlayer, micVolume, micReverb, micMonitor]);
 
   useEffect(() => {
-    if (!isOwner) syncedPlayer?.pause();
-  }, [isOwner, syncedPlayer]);
+    if (!isPlayer) syncedPlayer?.pause();
+  }, [isPlayer, syncedPlayer]);
 
   useEffect(() => {
-    if (!isOwner || !syncedPlayer) return;
+    if (!isPlayer || !syncedPlayer) return;
     const state = usePlayerStore.getState();
     if (!playbackReady) {
       syncedPlayer.pause();
@@ -306,7 +306,7 @@ export const Player = () => {
     } else if (state.playRequested && !state.loading) {
       latest.current.playAudio(true);
     }
-  }, [isOwner, syncedPlayer, playbackReady]);
+  }, [isPlayer, syncedPlayer, playbackReady]);
 
   // The key belongs to the session, not to the loaded song: (re)apply it whenever the player or key changes
   useEffect(() => {
@@ -323,7 +323,7 @@ export const Player = () => {
   }, [index, tracks]);
 
   // Windows app: sing what the Spotify desktop app plays
-  useSpotifyFollow({ next, playAudio, pauseAudio, seek, isOwner });
+  useSpotifyFollow({ next, playAudio, pauseAudio, seek, isPlayer });
 
   // Media keys and the tray menu of the desktop app (see electron.js)
   const mediaKeyActions = useRef({ playAudio, pauseAudio, next, previous });
@@ -352,7 +352,7 @@ export const Player = () => {
         const currentTime = syncedPlayer?.getCurrentTime();
         setProgress(currentTime);
         // owner, and someone in jam
-        if (isOwner && tick++ % UPDATE_EVERY_TICKS === 0) {
+        if (isPlayer && tick++ % UPDATE_EVERY_TICKS === 0) {
           const full = (tick - 1) % FULL_UPDATE_EVERY_TICKS === 0;
           sendMessage({
             type: 'jam',
@@ -382,13 +382,13 @@ export const Player = () => {
     }, 200);
 
     return () => clearInterval(interval);
-  }, [playing, duration, seeking, volume, queueIdx, semitone, enabledPitchShift, guideLevel, showVideo, showMelody, syncedPlayer, isOwner, activeRoomId]);
+  }, [playing, duration, seeking, volume, queueIdx, semitone, enabledPitchShift, guideLevel, showVideo, showMelody, syncedPlayer, isPlayer, activeRoomId]);
 
   // Guests learn the length (and whether the key can be changed) from the owner. The periodic
   // update only runs while playing, so announce them as soon as they are known: a remote that
   // joins or opens a song while it is paused would otherwise show 0:00.
   useEffect(() => {
-    if (!isOwner || activeRoomId === 'default' || !connected) return;
+    if (!isPlayer || activeRoomId === 'default' || !connected) return;
     if (useDuetStore.getState().duet) return; // the silent room player must not report "paused" over a duet
     sendMessage({
       type: 'jam',
@@ -408,7 +408,7 @@ export const Player = () => {
         pitchShift: enabledPitchShift,
       } : { playing: false, queueIdx, semitone }, // while a song loads: which one it is and its key, so a remote does not show the last song's
     });
-  }, [duration, enabledPitchShift, showVideo, showMelody, isOwner, activeRoomId, playing, volume, guideLevel, semitone, queueIdx, connected, playbackReady, loading]);
+  }, [duration, enabledPitchShift, showVideo, showMelody, isPlayer, activeRoomId, playing, volume, guideLevel, semitone, queueIdx, connected, playbackReady, loading]);
 
   useEffect(() => { seekSync.clear(activeRoomId); }, [activeRoomId, queueIdx]);
 
@@ -436,7 +436,7 @@ export const Player = () => {
 
     const selection = `${activeRoomId}:${queueIdx}:${currentTrack.id}`;
     // prevent re-initialization on every render (but a guest that becomes the owner has no audio yet)
-    if (currentTrack.id === lastSongId && loadedFor.current === selection && loadedAsOwner.current === isOwner && (!isOwner || audioLoadedFor.current === selection)) return;
+    if (currentTrack.id === lastSongId && loadedFor.current === selection && loadedAsOwner.current === isPlayer && (!isPlayer || audioLoadedFor.current === selection)) return;
 
     // Invalidate every older completion before checking whether this selection is ready.
     ++loadVersion.current;
@@ -445,7 +445,7 @@ export const Player = () => {
     loadedFor.current = null;
     loadedAsOwner.current = null;
     audioLoadedFor.current = null;
-    if (isOwner) syncedPlayer?.pause();
+    if (isPlayer) syncedPlayer?.pause();
     setLyrics([]);
     setCurrentLine(-1);
     setProgress(0);
@@ -469,23 +469,23 @@ export const Player = () => {
     setLoadProgress(0);
 
     loadedFor.current = selection;
-    loadedAsOwner.current = isOwner;
+    loadedAsOwner.current = isPlayer;
     load(syncedPlayer, currentTrack);
 
     setLastSongId(currentTrack.id);
-  }, [currentTrack?.id, queueIdx, songStatus[currentTrack?.id || ''], currentTrack?.status, loadAttempt, isOwner, syncedPlayer, activeRoomId]);
+  }, [currentTrack?.id, queueIdx, songStatus[currentTrack?.id || ''], currentTrack?.status, loadAttempt, isPlayer, syncedPlayer, activeRoomId]);
 
   const load = (player: SyncedAudioPlayer, track: Track) => {
     // Only the owner plays audio, so a guest (typically a phone used as a remote) skips the two
     // stems of every song: they would cost it two downloads and a decode for nothing.
-    const withAudio = isOwner;
+    const withAudio = isPlayer;
     const version = loadVersion.current;
     const selection = `${activeRoomId}:${queueIdx}:${track.id}`;
     const isCurrent = () => {
       const current = latest.current;
       return version === loadVersion.current && current.activeRoomId === activeRoomId &&
         current.queueIdx === queueIdx && current.trackId === track.id &&
-        current.isOwner === withAudio && current.syncedPlayer === player;
+        current.isPlayer === withAudio && current.syncedPlayer === player;
     };
     if (withAudio) audioLoadedFor.current = selection;
     Promise.all([
@@ -540,10 +540,10 @@ export const Player = () => {
       if (!track) continue;
       const status = songStatus[track.id] ?? track.status;
       if (status !== undefined && status !== null && status !== 'ready') continue; // still being processed
-      if (isOwner) syncedPlayer.preload(track); // a guest plays no audio of its own
+      if (isPlayer) syncedPlayer.preload(track); // a guest plays no audio of its own
       prefetchLyrics(track.id);
     }
-  }, [syncedPlayer, isOwner, loading, loadError, lastSongId, currentTrack?.id, nextTrack?.id, prevTrack?.id, nextStatus, prevStatus]);
+  }, [syncedPlayer, isPlayer, loading, loadError, lastSongId, currentTrack?.id, nextTrack?.id, prevTrack?.id, nextStatus, prevStatus]);
 
   return <></>;
 };

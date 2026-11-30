@@ -82,15 +82,59 @@ export function StorageSkeleton() {
   );
 }
 
-export function EditorRowsSkeleton() {
+// How wide the word boxes of a few lines are, in rem, so the rows do not all look the same.
+const WORD_BOXES = [[3, 5, 3, 4, 6, 3], [4, 3, 5, 3], [3, 6, 3, 4, 3, 5, 3], [5, 3, 4, 3, 3]];
+
+/** The editor's lines as they are drawn: a number, a time, and a box per word. */
+function EditorRows() {
   return (
-    <LoadingSkeleton className="space-y-2 p-4">
-      {Array.from({ length: 8 }, (_, row) => (
-        <div key={row} className="grid grid-cols-[2rem_6.75rem_minmax(0,1fr)] items-center gap-2 rounded-lg border px-2 py-2">
-          <Skeleton className="ml-auto h-3 w-4" /><Skeleton className="h-8 w-full" />
-          <Skeleton className={cn('ml-2 h-4', row % 3 === 0 ? 'w-2/3' : 'w-4/5')} />
+    <div className="h-full overflow-hidden p-2 pr-8">
+      {Array.from({ length: 14 }, (_, row) => (
+        <div key={row} className="grid grid-cols-[2rem_6.75rem_minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-transparent px-2 py-1">
+          <Skeleton className="ml-auto h-3 w-4" />
+          <Skeleton className="h-8 w-full rounded-md" />
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {WORD_BOXES[row % WORD_BOXES.length].map((width, word) => (
+              <Skeleton key={word} className="h-8 rounded-md" style={{ width: `${width}rem` }} />
+            ))}
+          </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Just the lines, for the list inside the editor while its lyrics load. */
+export function EditorRowsSkeleton() {
+  return <LoadingSkeleton className="h-full"><EditorRows /></LoadingSkeleton>;
+}
+
+/** The whole editor (title, buttons, toolbar, lines) while the song it is for is still being found. */
+export function EditorSkeleton() {
+  return (
+    <LoadingSkeleton className="flex h-full min-h-0 min-w-0 flex-col gap-3 p-2">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-4 w-40" />
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <Skeleton className="h-9 w-40" />
+          <Skeleton className="h-9 w-36" />
+          <Skeleton className="h-9 w-32" />
+        </div>
+      </div>
+      <Skeleton className="h-6 w-28 rounded-full" />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y py-2">
+        <Skeleton className="h-9 w-40 rounded-lg" />
+        <Skeleton className="h-8 w-80" />
+        <Skeleton className="h-8 w-44" />
+        <Skeleton className="h-8 w-28" />
+        <div className="ml-auto flex gap-1">
+          {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="size-8 rounded-md" />)}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-background"><EditorRows /></div>
     </LoadingSkeleton>
   );
 }

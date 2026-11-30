@@ -19,7 +19,7 @@ import { getDeviceId } from './deviceId';
 import { useBreakpointDown } from 'src/hooks/media';
 import { TooltipProvider } from 'src/components/ui/tooltip';
 import PlayView from './pages/play';
-import { useActiveRoomId, useIsLoggedIn, useRoomStore } from './store/room';
+import { useActiveRoomId, useHasProfile, useRoomProfile, useRoomStore } from './store/room';
 
 import 'src/styles/globals.css';
 import Player from './components/Player';
@@ -110,13 +110,13 @@ const RequireHost = ({ children }: { children: React.ReactNode }) => {
 };
 
 const AppRouters = () => {
-  const isLoggedIn = useIsLoggedIn();
+  const hasProfile = useHasProfile();
   const mobile = useBreakpointDown('md');
   return (
     <Router>
       <Suspense fallback={null}>
       <Routes>
-        <Route path="/" element={isLoggedIn ? <Layout /> : <Navigate to="/join" replace />}>
+        <Route path="/" element={hasProfile ? <Layout /> : <Navigate to="/join" replace />}>
           <Route path="/" element={<BrowseView />}>
             <Route index element={<MainView />} />
             <Route path="playlist/:id" element={<PlaylistView />} />
@@ -172,8 +172,7 @@ function App() {
   const setSongStages = useTrackStore((state) => state.setSongStages);
   const roomId = useRoomStore((state) => state.roomId);
   const activeRoomId = useActiveRoomId();
-  const avatar = useRoomStore((state) => state.avatar);
-  const nickName = useRoomStore((state) => state.nickname);
+  const { avatar, nickname: nickName } = useRoomProfile(); // as the room knows you
   const getReadyTracks = useTrackStore((state) => state.getReadyTracks);
   const syncProcessing = useTrackStore((state) => state.syncProcessing);
   const sendMessage = useWebSocketStore((state) => state.sendMessage);
@@ -226,7 +225,7 @@ function App() {
         },
       });
     }
-  }, [activeRoomId, connected]);
+  }, [activeRoomId, connected, nickName, avatar]); // a changed name or face is told to the room again
   useActivePlayer();
   useEffect(() => {
     if (connected) return;

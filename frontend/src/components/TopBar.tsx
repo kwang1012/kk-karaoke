@@ -15,7 +15,7 @@ import { authEnabled, signOut, useAuthStore, useLoginModal } from 'src/lib/auth'
 import { Tooltip } from 'src/components/ui/tooltip';
 import { useAppStore } from 'src/store';
 import { useHistoryBoundaries } from 'src/hooks/history';
-import { useJam, useRoomStore } from 'src/store/room';
+import { useJam, useRoomProfile, useRoomStore } from 'src/store/room';
 import { useSettingStore } from 'src/store/setting';
 import { useRemoteMessageQueue } from 'src/hooks/queue';
 import { useT } from 'src/i18n';
@@ -42,8 +42,7 @@ export default function TopBar() {
   const leaveRoom = useRoomStore((state) => state.leaveRoom);
   const setSettingsOpen = useSettingStore((state) => state.setSettingsOpen);
   const setInviteOpen = useSettingStore((state) => state.setInviteOpen);
-  const nickname = useRoomStore((state) => state.nickname);
-  const avatar = useRoomStore((state) => state.avatar);
+  const { nickname, avatar } = useRoomProfile();
   const session = useAuthStore((state) => state.session);
   const [profileOpen, setProfileOpen] = useState(false);
 

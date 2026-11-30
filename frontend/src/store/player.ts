@@ -17,7 +17,7 @@ import { Lyrics, Track } from 'src/models/spotify';
 import { useTrackStore } from 'src/store/track';
 import { chooseVersion, VersionMode } from 'src/store/versionChoice';
 import SyncedAudioPlayer from 'src/syncedPlayer';
-import { useActiveRoomId, useJam, useRoomStore } from './room';
+import { currentProfile, useActiveRoomId, useJam, useRoomStore } from './room';
 import { useWebSocketStore } from './ws';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { useDebouncedCallback } from 'src/hooks/debounce';
@@ -209,8 +209,7 @@ export const usePlayerStore = create<PlayerStore>()(
         if (!track) return null;
         useTrackStore.getState().setSongStatus(track.id, 'submitted');
         const roomId = useRoomStore.getState().roomId;
-        const name = useRoomStore.getState().nickname;
-        const avatar = useRoomStore.getState().avatar;
+        const { nickname: name, avatar } = currentProfile();
         const joinedRoomId = useRoomStore.getState().joinedRoom;
         const activeRoomId = joinedRoomId || roomId || 'default';
         const countBefore = get().queue.filter((t) => t.id === track.id).length;
@@ -240,8 +239,7 @@ export const usePlayerStore = create<PlayerStore>()(
         if (!track) return null;
         useTrackStore.getState().setSongStatus(track.id, 'submitted');
         const roomId = useRoomStore.getState().roomId;
-        const name = useRoomStore.getState().nickname;
-        const avatar = useRoomStore.getState().avatar;
+        const { nickname: name, avatar } = currentProfile();
         const joinedRoomId = useRoomStore.getState().joinedRoom;
         const activeRoomId = joinedRoomId || roomId || 'default';
         const countBefore = get().queue.filter((t) => t.id === track.id).length;
@@ -347,7 +345,7 @@ export const usePlayer = () => {
 
   const sendMessage = useWebSocketStore((state) => state.sendMessage);
   const activeRoomId = useActiveRoomId();
-  const { isOwner } = useJam();
+  const { isPlayer } = useJam();
 
   // =============== functions that affect states ===============
   // `toIndex` is the song to land on: a skip that names its target is the same however many times, or
@@ -361,7 +359,7 @@ export const usePlayer = () => {
     }
     const target = toIndex ?? queueIdx + 1;
 
-    if (isOwner) {
+    if (isPlayer) {
       updateQueueIdx(activeRoomId, target);
     }
     setLyrics([]);
@@ -384,7 +382,7 @@ export const usePlayer = () => {
       return;
     }
     const target = toIndex ?? queueIdx - 1;
-    if (isOwner) {
+    if (isPlayer) {
       updateQueueIdx(activeRoomId, target);
     }
     setLyrics([]);
@@ -408,7 +406,7 @@ export const usePlayer = () => {
     if (!state.queue[state.queueIdx] || !player) return;
 
     state.setPlayRequested(true);
-    if (isOwner) {
+    if (isPlayer) {
       if (state.playbackReady && !state.loading) {
         player.setVolume(state.volume, state.volume * state.guideLevel);
         player.play();
@@ -430,7 +428,7 @@ export const usePlayer = () => {
 
   const pauseAudio = (isCallback: boolean = false) => {
     usePlayerStore.getState().setPlayRequested(false);
-    if (isOwner && syncedPlayer) {
+    if (isPlayer && syncedPlayer) {
       syncedPlayer.pause();
     }
     setPlaying(false);
@@ -450,7 +448,7 @@ export const usePlayer = () => {
   const changeGuideLevel = (level: number, isCallback: boolean = false) => {
     setGuideLevel(level);
     const state = usePlayerStore.getState();
-    if (isOwner && state.syncedPlayer) state.syncedPlayer.setVolume(state.volume, state.volume * level);
+    if (isPlayer && state.syncedPlayer) state.syncedPlayer.setVolume(state.volume, state.volume * level);
     if (isCallback) return;
     sendMessage({
       type: 'jam',
@@ -465,7 +463,7 @@ export const usePlayer = () => {
   const toggleVocal = () => changeGuideLevel(toggledGuideLevel(usePlayerStore.getState().guideLevel));
 
   const setAudioVolume = (value: number, isCallback: boolean = false) => {
-    if (isOwner && syncedPlayer) {
+    if (isPlayer && syncedPlayer) {
       syncedPlayer.setVolume(value, vocalVolume(value));
     }
     setVolume(value);
@@ -482,7 +480,7 @@ export const usePlayer = () => {
   };
   const increaseVolume = (isCallback: boolean = false) => {
     const newVolume = Math.min(1, volume + 0.1);
-    if (isOwner && syncedPlayer) {
+    if (isPlayer && syncedPlayer) {
       syncedPlayer.setVolume(newVolume, vocalVolume(newVolume));
     }
     // setAudioVolume already broadcasts the absolute value. Also sending a relative
@@ -491,13 +489,13 @@ export const usePlayer = () => {
   };
   const decreaseVolume = (isCallback: boolean = false) => {
     const newVolume = Math.max(0, volume - 0.1);
-    if (isOwner && syncedPlayer) {
+    if (isPlayer && syncedPlayer) {
       syncedPlayer.setVolume(newVolume, vocalVolume(newVolume));
     }
     setAudioVolume(newVolume, isCallback);
   };
   const seek = (time: number, isCallback: boolean = false) => {
-    if (isOwner && syncedPlayer) {
+    if (isPlayer && syncedPlayer) {
       syncedPlayer.seek(time);
     }
     setProgress(time);
@@ -509,13 +507,13 @@ export const usePlayer = () => {
       roomId: activeRoomId,
       data: {
         seekTime: time,
-        seekRequestId: isOwner ? undefined : seekSync.begin(activeRoomId),
+        seekRequestId: isPlayer ? undefined : seekSync.begin(activeRoomId),
       },
     });
   };
   const increaseSemitone = (isCallback: boolean = false) => {
     const newSemitone = Math.min(12, semitone + 1);
-    if (isOwner && syncedPlayer) {
+    if (isPlayer && syncedPlayer) {
       syncedPlayer.setSemitone(newSemitone);
     }
     setSemitone(newSemitone);
@@ -529,7 +527,7 @@ export const usePlayer = () => {
   };
   const decreaseSemitone = (isCallback: boolean = false) => {
     const newSemitone = Math.max(-12, semitone - 1);
-    if (isOwner && syncedPlayer) {
+    if (isPlayer && syncedPlayer) {
       syncedPlayer.setSemitone(newSemitone);
     }
     setSemitone(newSemitone);

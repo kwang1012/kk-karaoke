@@ -1,5 +1,6 @@
 import { createClient, Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
+import { readRoomProfiles, type RoomProfiles } from 'src/profile';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -96,18 +97,19 @@ export async function verifyEmailCode(email: string, token: string): Promise<str
   return error?.message ?? null;
 }
 
-/** The name and face saved on an account, so every device signs in as the same person. */
-export function profileOf(session: Session | null): { nickname?: string; avatar?: string } {
+/** The name and face saved on an account (and the ones it uses in particular rooms), so every device signs in as the same person. */
+export function profileOf(session: Session | null): { nickname?: string; avatar?: string; roomProfiles: RoomProfiles } {
   const meta = (session?.user.user_metadata ?? {}) as Record<string, unknown>;
   const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
   return {
     nickname: text(meta.nickname) ?? text(meta.name) ?? text(meta.full_name) ?? text(session?.user.email?.split('@')[0]),
     avatar: text(meta.avatar),
+    roomProfiles: readRoomProfiles(meta.roomProfiles),
   };
 }
 
-export async function saveProfile(nickname: string, avatar: string) {
-  await supabase?.auth.updateUser({ data: { nickname, avatar } });
+export async function saveProfile(nickname: string, avatar: string, roomProfiles: RoomProfiles = {}) {
+  await supabase?.auth.updateUser({ data: { nickname, avatar, roomProfiles } });
 }
 
 export async function signOut() {

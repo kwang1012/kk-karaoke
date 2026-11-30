@@ -10,16 +10,21 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { usePlayerTabStore } from './playerTab';
 import { getDeviceId } from 'src/deviceId';
 import { isActiveDevice } from 'src/activePlayer';
+import { Profile, RoomProfiles, hasRoomProfile, mergeRoomProfiles, profileIn, sameRoomProfiles, withRoomProfile } from 'src/profile';
 
 export interface RoomState {
   roomId?: string; // The ID of the room
   joinedRoom?: string;
   code?: string; // The short code others can type to join the room
   setCode: (code?: string) => void;
-  avatar?: string; // The avatar of the user
-  setAvatar: (avatar: string) => void; // Set the avatar of the user
-  nickname?: string; // The nickname of the user
-  setNickname: (nickname: string) => void; // Set the nickname of the user
+  // The main profile: the account's (shared by all your devices) or, signed out, this device's.
+  avatar?: string;
+  setAvatar: (avatar: string) => void;
+  nickname?: string;
+  setNickname: (nickname: string) => void;
+  // Name and face used in one room only, by room id. Rooms without an entry use the main profile.
+  roomProfiles: RoomProfiles;
+  setRoomProfile: (roomId: string | undefined, profile: Profile | null) => void;
   participants: User[]; // The participants in the room
   currentTime: number; // The current time of the room
   isOn: boolean; // Whether the user is online
@@ -37,6 +42,9 @@ export const useRoomStore = create<RoomState>()(
   persist(
     (set, get) => ({
       participants: [],
+      roomProfiles: {},
+      setRoomProfile: (roomId, profile) =>
+        set((state) => ({ roomProfiles: withRoomProfile(state.roomProfiles, roomId, profile) })),
       setCode: (code?: string) => set({ code }),
       currentTime: 0,
       isOn: false,
@@ -63,10 +71,9 @@ export const useRoomStore = create<RoomState>()(
         })),
       addParticipant: (person: User) => {
         const existing = get().participants;
+        // someone who changed their name or face in this room is told again: show the new one
         const exists = existing.some((item) => item.id === person.id);
-        if (!exists) {
-          set({ participants: [...existing, person] });
-        }
+        set({ participants: exists ? existing.map((item) => (item.id === person.id ? person : item)) : [...existing, person] });
       },
       removeParticipant: (person: User) => {
         set((state) => ({
@@ -107,6 +114,7 @@ export const useRoomStore = create<RoomState>()(
         joinedRoom: state.joinedRoom,
         avatar: state.avatar,
         nickname: state.nickname,
+        roomProfiles: state.roomProfiles,
       }),
     }
   )
@@ -123,17 +131,18 @@ export const useJam = () => {
     return roomId !== joinedRoom;
   }, [roomId, joinedRoom]);
   const isPlayerTab = usePlayerTabStore((state) => state.isPlayerTab);
-  // The room's owner, and (when it has several tabs) the one tab that plays: only that tab handles
-  // audio and reports the position. The owner's other tabs behave like remotes.
-  const isRoomOwner = !isInJam;
+  // Owner: this is your own room, not someone else's jam (you are a singer there).
+  // Player: of the owner's devices and tabs, the one that plays the audio and reports the position;
+  // the others behave like remotes. A singer in a jam is never the player.
+  const isOwner = !isInJam;
   // ...and across the account's devices, the one the server named
   const activeDevice = usePlayerTabStore((state) => state.activeDevice);
   const isPlayerDevice = isActiveDevice(activeDevice, getDeviceId(), roomId);
-  const isOwner = isRoomOwner && isPlayerTab && isPlayerDevice;
+  const isPlayer = isOwner && isPlayerTab && isPlayerDevice;
   return {
     isInJam,
-    isRoomOwner,
     isOwner,
+    isPlayer,
     isPlayerDevice,
     participants,
   };
@@ -145,39 +154,69 @@ export const useActiveRoomId = () => {
   return joinedRoomId || roomId || 'default'; // default should not happen
 };
 
-export const useIsLoggedIn = () => {
-  const roomId = useRoomStore((state) => state.roomId);
+/** Whether this device has a name and face to join with (not whether anyone is signed in). */
+export const useHasProfile = () =>
+  useRoomStore((state) => !!(state.roomId && state.nickname && state.avatar));
+
+/** The name and face to show in the room this device is in now: the room's own if it has one, else the main profile. */
+export function currentProfile(state: RoomState = useRoomStore.getState()): Profile {
+  return profileIn({ nickname: state.nickname, avatar: state.avatar }, state.roomProfiles, state.joinedRoom || state.roomId);
+}
+
+/** Like currentProfile, and follows changes. */
+export const useRoomProfile = (): Profile => {
   const nickname = useRoomStore((state) => state.nickname);
   const avatar = useRoomStore((state) => state.avatar);
-  return roomId && nickname && avatar;
+  const roomProfiles = useRoomStore((state) => state.roomProfiles);
+  const roomId = useRoomStore((state) => state.joinedRoom || state.roomId);
+  return useMemo(() => profileIn({ nickname, avatar }, roomProfiles, roomId), [nickname, avatar, roomProfiles, roomId]);
 };
 
-/** Signing in takes the account's name and face (or gives it this device's), so no device asks again. */
+/** Whether the room this device is in now has a name and face of its own. */
+export const useHasRoomProfile = () =>
+  useRoomStore((state) => hasRoomProfile(state.roomProfiles, state.joinedRoom || state.roomId));
+
+/** Signing in takes the account's name and face (or gives it this device's), so no device asks again. Room profiles are shared the same way. */
 function adoptProfile(session: NonNullable<ReturnType<typeof useAuthStore.getState>['session']>) {
   const saved = profileOf(session);
   const local = useRoomStore.getState();
   const accountHasProfile = !!(session.user.user_metadata?.nickname && saved.avatar);
   const nickname = accountHasProfile ? saved.nickname! : local.nickname || saved.nickname || 'Guest';
   const avatar = accountHasProfile ? saved.avatar! : local.avatar || PRESET_AVATARS[0];
-  useRoomStore.setState({ nickname, avatar });
-  if (!accountHasProfile) saveProfile(nickname, avatar).catch(() => {});
+  const roomProfiles = mergeRoomProfiles(saved.roomProfiles, local.roomProfiles);
+  useRoomStore.setState({ nickname, avatar, roomProfiles });
+  if (!accountHasProfile || !sameRoomProfiles(roomProfiles, saved.roomProfiles)) saveProfile(nickname, avatar, roomProfiles).catch(() => {});
 }
 
-// While signed in, a changed name or face follows the account to the other devices.
+// While signed in, a changed name or face (main or for one room) follows the account to the other devices.
 useRoomStore.subscribe((state, previous) => {
   const session = useAuthStore.getState().session;
   if (!session || !state.nickname || !state.avatar) return;
-  if (state.nickname === previous.nickname && state.avatar === previous.avatar) return;
-  const meta = session.user.user_metadata ?? {};
-  if (meta.nickname === state.nickname && meta.avatar === state.avatar) return;
-  saveProfile(state.nickname, state.avatar).catch(() => {});
+  if (state.nickname === previous.nickname && state.avatar === previous.avatar && state.roomProfiles === previous.roomProfiles) return;
+  const saved = profileOf(session);
+  if (saved.nickname === state.nickname && saved.avatar === state.avatar && sameRoomProfiles(saved.roomProfiles, state.roomProfiles)) return;
+  saveProfile(state.nickname, state.avatar, state.roomProfiles).catch(() => {});
 });
+
+/** Another device changed the account's profile: this one shows it too (the account is the truth, so removals arrive as well). */
+function followAccountProfile(session: NonNullable<ReturnType<typeof useAuthStore.getState>['session']>) {
+  const saved = profileOf(session);
+  const local = useRoomStore.getState();
+  if (!saved.nickname || !saved.avatar) return;
+  if (saved.nickname === local.nickname && saved.avatar === local.avatar && sameRoomProfiles(saved.roomProfiles, local.roomProfiles)) return;
+  useRoomStore.setState({ nickname: saved.nickname, avatar: saved.avatar, roomProfiles: saved.roomProfiles });
+}
 
 // Follow the signed-in account: its id is the room, on every device.
 useAuthStore.subscribe((state, previous) => {
   const userId = state.session?.user.id;
   const previousUserId = previous.session?.user.id;
-  if (userId === previousUserId) return; // a refreshed token is the same account
+  if (userId === previousUserId) {
+    // a refreshed token is the same account, but it may carry a profile another device changed
+    const profile = (session: typeof state.session) => JSON.stringify(profileOf(session));
+    if (state.session && profile(state.session) !== profile(previous.session)) followAccountProfile(state.session);
+    return;
+  }
   if (userId) adoptProfile(state.session!);
   const change = roomForAccount(useRoomStore.getState(), userId, previousUserId, uuid);
   if (!change) return;

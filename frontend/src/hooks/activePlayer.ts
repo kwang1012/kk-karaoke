@@ -10,7 +10,7 @@ import { addMessageListener, useWebSocketStore } from 'src/store/ws';
  */
 export function useActivePlayer() {
   const roomId = useActiveRoomId();
-  const { isRoomOwner } = useJam();
+  const { isOwner } = useJam();
   const isPlayerTab = usePlayerTabStore((state) => state.isPlayerTab);
   const preferThisDevice = usePlayerTabStore((state) => state.preferThisDevice);
   const connected = useWebSocketStore((state) => state.connected);
@@ -41,7 +41,7 @@ export function useActivePlayer() {
   }, [roomId, sendMessage]);
 
   useEffect(() => {
-    if (!connected || !isRoomOwner || !isPlayerTab || roomId === 'default') return;
+    if (!connected || !isOwner || !isPlayerTab || roomId === 'default') return;
     claim(!preferThisDevice);
-  }, [connected, isRoomOwner, isPlayerTab, roomId, preferThisDevice]);
+  }, [connected, isOwner, isPlayerTab, roomId, preferThisDevice]);
 }

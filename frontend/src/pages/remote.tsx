@@ -32,7 +32,7 @@ import { fetchCharts, ProviderMark, SECTIONS, topCategoriesQuery } from 'src/pag
 import { chartLabels } from 'src/utils/charts';
 import { useTrackStore } from 'src/store';
 import { usePlayer, usePlayerStore, useQueue } from 'src/store/player';
-import { useActiveRoomId, useJam, useRoomStore } from 'src/store/room';
+import { useActiveRoomId, useJam, useRoomProfile, useRoomStore } from 'src/store/room';
 import { useSettingStore } from 'src/store/setting';
 import { useSearchHistoryStore } from 'src/store/searchHistory';
 import { mergeOrdered } from 'src/searchHistory';
@@ -914,8 +914,7 @@ function EnterRoomCode() {
 /** The phone's own settings: who you are, which room this is, and how to leave it or sign out. */
 function RemoteSettings({ onEditProfile }: { onEditProfile: () => void }) {
   const t = useT();
-  const nickname = useRoomStore((state) => state.nickname);
-  const avatar = useRoomStore((state) => state.avatar);
+  const { nickname, avatar } = useRoomProfile();
   const code = useRoomStore((state) => state.code);
   const leaveRoom = useRoomStore((state) => state.leaveRoom);
   const connected = useWebSocketStore((state) => state.connected);
@@ -986,7 +985,7 @@ function RemoteSettings({ onEditProfile }: { onEditProfile: () => void }) {
  */
 export default function RemoteView() {
   const t = useT();
-  const { isInJam, isOwner } = useJam();
+  const { isInJam, isPlayer } = useJam();
   const roomId = useRoomStore((state) => state.roomId);
   const joinedRoom = useRoomStore((state) => state.joinedRoom);
   const connected = useWebSocketStore((state) => state.connected);
@@ -1028,7 +1027,7 @@ export default function RemoteView() {
 
   // Your own room from another of your devices (a phone scanning the TV's code while signed in) is steered
   // the same way; only the device that plays it has nothing to steer.
-  const steeringOwnRoom = !!roomId && joinedRoom === roomId && !isOwner;
+  const steeringOwnRoom = !!roomId && joinedRoom === roomId && !isPlayer;
   // Not a room to steer (or no longer): ask for a room code.
   if (!isInJam && !steeringOwnRoom) return <EnterRoomCode />;
 

@@ -1,4 +1,4 @@
-import { AdminListSkeleton, EditorRowsSkeleton, LoadingSkeleton } from 'src/components/AdminSkeleton';
+import { AdminListSkeleton, EditorSkeleton, LoadingSkeleton } from 'src/components/AdminSkeleton';
 import { Skeleton } from 'src/components/ui/skeleton';
 import { usePageTitle } from 'src/hooks/documentTitle';
 import { Loader2, Search, X } from 'lucide-react';
@@ -215,7 +215,7 @@ export default function LyricsEditView() {
         )}
       </div>
       <div className="grid h-full w-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[1fr_auto] overflow-hidden rounded-2xl border bg-card px-10 py-5">
-        {resolving || !loaded ? <EditorRowsSkeleton /> : <LyricsEditor
+        {resolving || !loaded ? <EditorSkeleton /> : <LyricsEditor
           track={track}
           progress={progress}
           playing={playing}

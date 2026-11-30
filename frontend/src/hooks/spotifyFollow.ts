@@ -12,7 +12,7 @@ interface Actions {
   pauseAudio: () => void;
   seek: (time: number) => void;
   /** Only the device that plays the room follows Spotify. */
-  isOwner: boolean;
+  isPlayer: boolean;
 }
 
 /** Whether this is the desktop app on Windows, which can see and silence the Spotify app. */
@@ -42,7 +42,7 @@ export function useSpotifyFollow(actions: Actions) {
 
   useEffect(() => {
     const native = globalThis.window?.kkaraoke?.spotify;
-    if (!native?.available || !enabled || !actions.isOwner) return;
+    if (!native?.available || !enabled || !actions.isPlayer) return;
 
     let pending: { id: string; at?: number } | null = null;
     let seekTimer: ReturnType<typeof setInterval> | undefined;
@@ -116,5 +116,5 @@ export function useSpotifyFollow(actions: Actions) {
       if (spotifyFollowRuntime.current === follower) spotifyFollowRuntime.current = null;
       useSpotifyFollowStore.getState().setNow(null);
     };
-  }, [enabled, actions.isOwner]);
+  }, [enabled, actions.isPlayer]);
 }

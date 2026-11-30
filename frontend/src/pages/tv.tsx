@@ -154,7 +154,7 @@ export default function TvView() {
   const { exitTv } = useTvMode();
   useTvRoom();
   const p = usePlayer();
-  const { isOwner } = useJam();
+  const { isPlayer } = useJam();
   const { currentTrack, queue, queueIdx, playing, loading, loadProgress, loadError, lastSongId, progress, duration, lyrics } = p;
   const activeRoomId = useActiveRoomId();
   const { joinURL, code } = useInvite();
@@ -384,12 +384,12 @@ export default function TvView() {
       armed.current = true;
       return;
     }
-    if (!started || !isOwner || !armed.current) return;
+    if (!started || !isPlayer || !armed.current) return;
     // loaded: the load starts (lastSongId) and ends (loading) before there is anything to play
     if (lastSongId !== currentTrack.id || loading || loadError) return;
     armed.current = false;
     if (!playing) p.play();
-  }, [started, isOwner, currentTrack?.id, lastSongId, loading, loadError]);
+  }, [started, isPlayer, currentTrack?.id, lastSongId, loading, loadError]);
 
   // ---- coming back from a dropped connection ---------------------------------------------
   // Queue changes only arrive as live messages, so any that were sent while the socket was

@@ -8,7 +8,7 @@ import { ease, isBlackKey, octaveLabel, viewFor, type View } from 'src/rollView'
 import { submitScore } from 'src/apis/scores';
 import ScoreDialog, { type Finished } from 'src/components/ScoreDialog';
 import { GRADE_TINT, MIN_COVERAGE, Scorer, grade, noteUnder, semitonesOff } from 'src/scoring';
-import { useRoomStore } from 'src/store/room';
+import { currentProfile, useRoomStore } from 'src/store/room';
 import { party, PartyScorers, partNotes } from 'src/party';
 import { usePartySingers } from 'src/hooks/partySingers';
 import { announceScores, announceStandings } from 'src/partyActions';
@@ -141,7 +141,8 @@ export default function PitchRoll({ className, tv }: { className?: string; tv?: 
     if (!result || !saved) return;
     submitted.current = true;
     const room = useRoomStore.getState();
-    const who = track.orderedBy ?? { id: room.roomId, name: room.nickname, avatar: room.avatar };
+    const me = currentProfile(room);
+    const who = track.orderedBy ?? { id: room.roomId, name: me.nickname, avatar: me.avatar };
     if (!who.id || !who.name) return;
     const song = track.name;
     const card = show && !partial; // a stopped song is told about by the Sing together results instead

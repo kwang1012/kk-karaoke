@@ -7,7 +7,7 @@ import ts from 'typescript';
 import { seekSync } from '../seekSync.ts';
 
 // Exercise the real Player effects with controlled audio, metadata and render scheduling.
-function fixture(secondStatus = 'submitted', isOwner = true, duet: { trackId: string } | null = null) {
+function fixture(secondStatus = 'submitted', isPlayer = true, duet: { trackId: string } | null = null) {
   seekSync.clear('test-room');
   const handlers: Record<string, any> = {};
   const sent: any[] = [];
@@ -88,7 +88,7 @@ function fixture(secondStatus = 'submitted', isOwner = true, duet: { trackId: st
     'src/store/playerTab': { claimPlayerTab: () => () => {} },
     'src/store/duet': { useDuetStore: { getState: () => ({ duet }) } },
     'src/store/room': {
-      useJam: () => ({ isOwner, isRoomOwner: true }), useActiveRoomId: () => 'test-room',
+      useJam: () => ({ isPlayer, isOwner: true }), useActiveRoomId: () => 'test-room',
       useRoomStore: (select: any) => select({ roomId: 'test-room', fetchRoom: state.fetchRoom }),
     },
     'src/store/ws': { lastControlSentAt: 0, useWebSocketStore: (select: any) => select({ connected: false, sendMessage(message: any) { sent.push(message); } }) },

@@ -14,7 +14,7 @@ import { cn } from 'src/lib/utils';
 import type { Lyrics, Track } from 'src/models/spotify';
 import SyncedAudioPlayer from 'src/syncedPlayer';
 import { usePlayerStore } from 'src/store/player';
-import { useRoomStore } from 'src/store/room';
+import { currentProfile } from 'src/store/room';
 import { useSettingStore } from 'src/store/setting';
 import { copyToClipboard } from 'src/utils';
 
@@ -216,7 +216,7 @@ export default function RecordStudio({ track, over }: { track: Recording['track'
   const save = async () => {
     if (!take) return;
     setStage('saving');
-    const { nickname, avatar } = useRoomStore.getState();
+    const { nickname, avatar } = currentProfile();
     try {
       const recording = await uploadRecording(take.blob, {
         track,

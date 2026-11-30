@@ -1,7 +1,7 @@
 import { getDeviceId } from 'src/deviceId';
 import type { DuetPart } from 'src/duetSession';
 import { party, type HostPhase, type Singer, type Standing } from 'src/party';
-import { useRoomStore } from 'src/store/room';
+import { currentProfile, useRoomStore } from 'src/store/room';
 import { useWebSocketStore } from 'src/store/ws';
 
 /** What a phone or the screen says to the room about singing in the same room (see party.ts). */
@@ -14,7 +14,7 @@ function send(action: 'party' | 'pitch', op: string | undefined, data: Record<st
 
 /** This device as a singer: named by the browser, so a phone that reloads is still the same singer. */
 export function mySinger(part: DuetPart): Singer {
-  const { nickname, avatar } = useRoomStore.getState();
+  const { nickname, avatar } = currentProfile();
   return { id: getDeviceId(), name: nickname || 'Singer', avatar: avatar ?? '', part };
 }
 
@@ -43,7 +43,7 @@ export const announceStandings = (standings: Standing[]) =>
 
 /** Screen to everyone: where singing together is (getting singers in, singing, results), said every few seconds. */
 export const announceHostState = (phase: HostPhase, song: string) =>
-  send('party', 'state', { phase, song, host: useRoomStore.getState().nickname || '' });
+  send('party', 'state', { phase, song, host: currentProfile().nickname || '' });
 
 /** Screen to everyone: singing together is over. */
 export const announceEnd = () => send('party', 'end', {});

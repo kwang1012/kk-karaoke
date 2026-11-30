@@ -51,6 +51,41 @@
 
 ---
 
+## Accounts, rooms and permissions
+
+**Who you are.** Everyone is either *signed in* (an account) or a *guest* (no account, a name and picture kept on that
+device). Only signing in gives extra abilities; "guest" is not a lesser account, just the absence of one.
+
+**Your profile.** A name and a picture. An account has one that follows it to every device; a guest's lives on the device.
+Inside a room you can use a different name and picture for that room only (**Profile → Only in this room**), and
+**Use my main profile here** goes back. Your main profile is unchanged elsewhere. Signed in, the room profiles are saved on
+the account with the main one, so every device shows the same; a guest's stay on the device.
+
+**Rooms and roles.**
+
+| Role | Who | Does |
+|---|---|---|
+| Owner | Opened the room (a signed-in account, or a guest in their own device room) | Opens the jam and shares its code |
+| Singer | Joined someone's room with its code or link | Adds songs; clears, shuffles, skips, reorders and removes, like the owner |
+| Player | One of the owner's devices | Plays the audio; its other devices are remotes |
+
+A jam is a shared remote: once you are in it you can run the queue. The owner is only the one who opened it. A signed-in
+account's room id is the account id, so all its devices share one room. A TV paired to an account counts as that account,
+except for `/admin` and linking other devices.
+
+| | Guest | Singer in a jam a signed-in host opened | Signed in |
+|---|---|---|---|
+| Add a song that is already processed | yes | yes | yes |
+| Add a song that needs processing (a GPU job) | no | yes | yes |
+| Open a room, download, look up lyrics | no | no | yes |
+| Clear, shuffle, skip, reorder, remove in a jam | yes | yes | yes |
+| `/admin` | no | no | only the emails in `ADMIN_EMAILS` |
+
+Anyone who has a room's id or code can use it; the server does not check who is asking, only (for songs that need
+processing) whether a signed-in host opened the room.
+
+**Registration** is invite-only unless `VITE_OPEN_SIGNUP=1` (see below).
+
 ## Setup
 
 ### Account requests and approval

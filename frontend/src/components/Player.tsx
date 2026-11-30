@@ -54,7 +54,6 @@ export const Player = () => {
     setLastSongId,
     playAudio,
     pauseAudio,
-    toggleVocal,
     setVolume,
     increaseVolume,
     decreaseVolume,
@@ -182,9 +181,6 @@ export const Player = () => {
               type: 'jam', action: 'update', force: true, roomId: activeRoomId,
               data: { currentTime: usePlayerStore.getState().progress, seekRequestId: data.seekRequestId },
             });
-            break;
-          case 'toggleVocal':
-            toggleVocal(true);
             break;
           case 'setGuideLevel':
             if (typeof data.level === 'number') setGuideLevel(data.level, true);

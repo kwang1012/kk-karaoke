@@ -37,15 +37,3 @@ def test_pitch_messages_never_reach_the_stored_state(monkeypatch):
     assert touched == []
     jam.handle_message({"type": "jam", "action": "control", "op": "setShowMelody", "roomId": "room", "data": {"value": True}})
     assert len(touched) == 1  # while a real control still is
-
-
-def test_vocal_toggle_flips_between_karaoke_and_full_vocal(monkeypatch):
-    from types import SimpleNamespace
-    state = SimpleNamespace(guide_level=1)
-    monkeypatch.setattr(jam.interface, 'get_jam_state', lambda _: state)
-    message = {'action': 'control', 'op': 'toggleVocal'}
-    assert jam._state_patch('room', message) == {'guideLevel': 0}
-    state.guide_level = 0.25
-    assert jam._state_patch('room', message) == {'guideLevel': 1}
-    state.guide_level = 0
-    assert jam._state_patch('room', message) == {'guideLevel': 1}

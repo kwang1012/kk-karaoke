@@ -242,18 +242,16 @@ final class PlayerModel {
     /// Does `control` here, or (following a room) asks the room's owner to. Nothing is passed on when it came from the room.
     func perform(_ control: Control, fromRemote: Bool = false) {
         DebugLog.write("perform \(control) fromRemote=\(fromRemote) follower=\(isFollower) status=\(status) playing=\(isPlaying)")
+        // The level it goes to, not "flip": devices that disagree about the level still end up together.
+        if case .toggleVocal = control { perform(.guideLevel(fullVocal ? 0 : 1), fromRemote: fromRemote); return }
         if isFollower && !fromRemote { onControl?(control); return }
         switch control {
         case .play: resume()
         case .pause: halt()
         case .seek(let time): jump(to: time)
         case .volume(let value): applyingRemote = fromRemote; masterVolume = min(1, max(0, value)); applyingRemote = false
-        case .toggleVocal:
-            // Send one room toggle, not a second guide command that races its owner update.
-            applyingRemote = true
-            vocalVolume = fullVocal ? 0 : 1
-            applyingRemote = false
-        case .guideLevel(let level): applyingRemote = fromRemote; vocalVolume = min(1, max(0, level)); applyingRemote = false
+        case .toggleVocal: break // became a guide level above
+        case .guideLevel(let level): applyingRemote = true; vocalVolume = min(1, max(0, level)); applyingRemote = false
         case .increaseSemitone: setSemitone(semitone + 1)
         case .decreaseSemitone: setSemitone(semitone - 1)
         case .next, .previous: break // the queue decides

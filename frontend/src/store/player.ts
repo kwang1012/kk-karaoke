@@ -461,17 +461,8 @@ export const usePlayer = () => {
     });
   };
 
-  const toggleVocal = (isCallback: boolean = false) => {
-    const state = usePlayerStore.getState();
-    changeGuideLevel(toggledGuideLevel(state.guideLevel), true);
-    if (isCallback) return;
-    sendMessage({
-      type: 'jam',
-      action: 'control',
-      op: 'toggleVocal',
-      roomId: activeRoomId,
-    });
-  };
+  // Sends the level it goes to, not "flip": devices that disagree about the level still end up together.
+  const toggleVocal = () => changeGuideLevel(toggledGuideLevel(usePlayerStore.getState().guideLevel));
 
   const setAudioVolume = (value: number, isCallback: boolean = false) => {
     if (isOwner && syncedPlayer) {

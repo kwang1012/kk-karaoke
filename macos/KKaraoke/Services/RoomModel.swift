@@ -755,7 +755,8 @@ final class RoomModel {
             wantsPlay = player?.isPlaying ?? wantsPlay; Task { await goNext() }
         case .previous: Task { await goPrevious() }
         case .volume, .guideLevel: sendToOwnerOrRoom(control); return // sliders: sent (and published) once they settle
-        case .seek, .toggleVocal, .increaseSemitone, .decreaseSemitone: sendToOwnerOrRoom(control)
+        case .seek, .increaseSemitone, .decreaseSemitone: sendToOwnerOrRoom(control)
+        case .toggleVocal: break // PlayerModel turns it into a guide level
         }
         publish(force: true, full: true)
     }
@@ -774,7 +775,6 @@ final class RoomModel {
                 self.socket.send(.control("setGuideLevel", room: self.activeRoomId, data: .object(["level": .number(level)])))
                 self.publish(force: true, full: true)
             }
-        case .toggleVocal: socket.send(.control("toggleVocal", room: activeRoomId))
         case .increaseSemitone: socket.send(.control("increaseSemitone", room: activeRoomId))
         case .decreaseSemitone: socket.send(.control("decreaseSemitone", room: activeRoomId))
         default: break
@@ -895,7 +895,6 @@ final class RoomModel {
             player.perform(.seek(time), fromRemote: true)
             publish(force: true, full: true, extra: ["seekRequestId": data?["seekRequestId"] ?? .null])
             return
-        case "toggleVocal": player.perform(.toggleVocal, fromRemote: true)
         case "increaseSemitone": player.perform(.increaseSemitone, fromRemote: true)
         case "decreaseSemitone": player.perform(.decreaseSemitone, fromRemote: true)
         case "setGuideLevel": if let level = data?["level"]?.double { player.perform(.guideLevel(level), fromRemote: true) }

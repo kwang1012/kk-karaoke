@@ -276,7 +276,7 @@ struct PlayerControlTests {
         var sent: [PlayerModel.Control] = []
         player.onControl = { sent.append($0) }
         player.perform(.toggleVocal)
-        #expect(sent == [.toggleVocal])
+        #expect(sent == [.guideLevel(0)])
         #expect(player.vocalVolume == 1)
         player.applyRemote(guideLevel: 0)
         #expect(!player.fullVocal)

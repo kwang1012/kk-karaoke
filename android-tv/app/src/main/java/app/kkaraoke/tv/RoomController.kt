@@ -94,6 +94,7 @@ class RoomController(context: Context, private val player: PlayerController) {
 
     /** How the device that plays says things stand, while it is not this TV. */
     private var remotePlaying = false
+    private var remoteGuide = 0.0
 
     private var socket: WebSocket? = null
     private var generation = 0
@@ -279,6 +280,7 @@ class RoomController(context: Context, private val player: PlayerController) {
     /** The device that plays tells the room where it is, so this TV can show what is current. */
     private fun followUpdate(data: JsonObject?) {
         data?.bool("playing")?.let { remotePlaying = it }
+        data?.num("guideLevel")?.let { remoteGuide = it }
         val index = data?.int("queueIdx") ?: return
         if (index != queueIdx && index in queue.indices) queueIdx = index else if (index !in queue.indices) scheduleQueueRefresh()
     }
@@ -328,7 +330,6 @@ class RoomController(context: Context, private val player: PlayerController) {
                 publish(force = true, full = true, extra = mapOf("seekRequestId" to (data["seekRequestId"] ?: JsonNull)))
                 return
             }
-            "toggleVocal" -> player.toggleVocal()
             "setGuideLevel" -> data?.num("level")?.let { setGuide(it) }
             "setVolume" -> data?.num("volume")?.let { player.chooseVolume(it.toFloat()) }
             "increaseVolume" -> player.chooseVolume(player.volume + 0.1f)
@@ -350,8 +351,11 @@ class RoomController(context: Context, private val player: PlayerController) {
     }
 
     /** What a press on this TV does while another device plays: ask that device. */
-    private fun ask(op: String) {
-        send(buildJsonObject { put("type", "jam"); put("action", "control"); put("roomId", roomId); put("op", op) })
+    private fun ask(op: String, data: JsonObject? = null) {
+        send(buildJsonObject {
+            put("type", "jam"); put("action", "control"); put("roomId", roomId); put("op", op)
+            if (data != null) put("data", data)
+        })
     }
 
     fun toggle() {
@@ -419,7 +423,12 @@ class RoomController(context: Context, private val player: PlayerController) {
 
     /** Switches between karaoke and the original singer at full level. */
     fun toggleVocal() {
-        if (!isPlayer) { ask("toggleVocal"); return }
+        if (!isPlayer) {
+            // the level it goes to, not "flip": this TV only guesses the level of the device that plays
+            remoteGuide = if (remoteGuide >= 1.0) 0.0 else 1.0
+            ask("setGuideLevel", buildJsonObject { put("level", remoteGuide) })
+            return
+        }
         player.toggleVocal()
         publish(force = true, full = true)
     }

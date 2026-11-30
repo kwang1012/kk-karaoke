@@ -430,9 +430,18 @@ export default function LyricsEditor({
     const parsed = c.lrc ? parseLrc(c.lrc) : { rows: splitPlain(c.plain ?? ''), headers: [] as string[] };
     // The audio found the whole sheet to be a fixed distance off: start it where the singing is.
     const offset = c.audio?.status === 'corrected' ? c.audio.offsetS : 0;
-    // Its per-word timing comes with it, for the lines whose time and text agree.
-    const withWords = c.rich?.length ? attachSaved(parsed.rows, c.rich as Parameters<typeof attachSaved>[1]) : parsed.rows;
-    commit(offset ? shiftAll(withWords, offset) : withWords);
+    // The sheet replaces what is there as it is: with its word timing, when it has some.
+    const sheet = c.rich?.length
+      ? c.rich.map((l) => ({
+          ...newRow(l.text, l.time),
+          lyricId: l.id,
+          ...(l.end != null ? { end: l.end } : {}),
+          ...(l.singer ? { singer: l.singer as Row['singer'] } : {}),
+          ...(l.role ? { role: l.role } : {}),
+          ...(l.words?.length ? { words: l.words } : {}),
+        }))
+      : parsed.rows;
+    commit(offset ? shiftAll(sheet, offset) : sheet);
     setHeaders(parsed.headers);
     setView('lines');
     setSelected(0);

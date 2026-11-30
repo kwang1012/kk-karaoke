@@ -106,3 +106,15 @@ def test_a_word_timed_sheet_brings_its_words(world):
     world["netease"] = [entry]
     [c] = gather()
     assert c["words"] and len(c["rich"]) == 10 and c["rich"][0]["words"][0]["text"].startswith("line")
+
+
+def test_words_follow_the_sheet_when_it_is_converted_to_traditional(world):
+    from services import word_timing
+    texts = ["我不难过", "谁说我没有痛", "为什么还要回头", "看着你走远", "我的心在颤抖", "说好不再想你"]
+    lines = [word_timing.WordLine(float(i), [(float(i), float(i) + 0.5, t[:2]), (float(i) + 0.5, float(i) + 1, t[2:])], float(i) + 1) for i, t in enumerate(texts)]
+    entry = providers.Entry("netease", "PSYCHO", ["BABYMONSTER"], 204, synced=ls.format_lrc([(float(i), t) for i, t in enumerate(texts)]), word_lines=lines)
+    entry.netease_id = 1
+    world["netease"] = [entry]
+    [c] = gather()
+    shown = [l.split("]", 1)[1] for l in c["lrc"].splitlines()]
+    assert [r["text"] for r in c["rich"]] == shown and "".join(w["text"] for w in c["rich"][0]["words"]) == shown[0]

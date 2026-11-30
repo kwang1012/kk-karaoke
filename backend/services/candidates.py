@@ -79,12 +79,13 @@ def _rich_lines(entry: providers.Entry, title: str, names: list[str]) -> Optiona
     if lines and any(line.get("words") for line in lines):
         return lines
     if entry.word_lines and entry.synced:
-        sheet = ls.parse_lrc(entry.synced)
+        sheet = ls.parse_lrc(_tidy(entry.synced) or "")  # the text the person will see, not the provider's script
         words = ls.match_words(sheet, entry.word_lines)
+        # every line of the sheet, with words where the provider's timing agreed (the others stay line-timed)
         rich = [{"id": f"line-{i}", "time": t, "text": text, "end": None, "singer": None, "role": "lead",
-                 "words": [{"start": s, "end": e, "text": w} for s, e, w in words[ls._cs(t)]]}
-                for i, (t, text) in enumerate(sheet) if ls._cs(t) in words]
-        return rich or None
+                 "words": [{"start": s, "end": e, "text": w} for s, e, w in words[ls._cs(t)]] if ls._cs(t) in words else None}
+                for i, (t, text) in enumerate(sheet)]
+        return rich if words else None
     return None
 
 

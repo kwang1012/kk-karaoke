@@ -1,6 +1,9 @@
 """Ephemeral worker telemetry. Publishing never blocks a task or queries D1."""
+import ast
 import json
+import re
 import threading
+import time
 import uuid
 
 import redis
@@ -21,6 +24,79 @@ _name = None
 _key = None
 _active = {}
 _reserved = {}
+CANCEL_PREFIX = "admin:cancel:"
+CANCEL_TTL = 3600
+
+
+class TaskCancelled(Exception):
+    """An admin asked for this task to stop; raised at the next checkpoint in the pipeline."""
+
+
+def request_cancel(task_id: str) -> None:
+    broker.set(CANCEL_PREFIX + task_id, 1, ex=CANCEL_TTL)
+
+
+def clear_cancel(task_id: str | None) -> None:
+    if task_id:
+        try:
+            broker.delete(CANCEL_PREFIX + task_id)
+        except redis.RedisError:
+            pass
+
+
+def cancel_requested(task_id: str | None) -> bool:
+    """Keyed by task id, so a stale flag never touches a later run of the same song. A Redis outage means "no"."""
+    if not task_id:
+        return False
+    try:
+        return bool(broker.exists(CANCEL_PREFIX + task_id))
+    except redis.RedisError:
+        return False
+
+
+def check_cancelled(task_id: str | None) -> None:
+    if cancel_requested(task_id):
+        raise TaskCancelled("Cancelled by an admin")
+
+
+def describe(args) -> dict:
+    """The song a process_request task is about: title and artists, for the admin page."""
+    first = args[0] if isinstance(args, (list, tuple)) and args else None
+    if isinstance(first, str):  # extract_melody, retry_lyrics, ...: the first argument is the song's id
+        return {"track_id": first}
+    if not isinstance(first, dict) or not first.get("name"):
+        return {}
+    return {"title": first["name"], "track_id": first.get("id"),
+            "artists": [a.get("name") for a in first.get("artists") or [] if a.get("name")]}
+
+
+def describe_repr(argsrepr) -> dict:
+    """The same from a queued message, which only carries Celery's (possibly truncated) repr of the arguments."""
+    if not isinstance(argsrepr, str):
+        return {}
+    try:
+        return describe(ast.literal_eval(argsrepr))
+    except (ValueError, SyntaxError, MemoryError):
+        match = re.search(r"'name': '((?:[^'\\]|\\.)*)'", argsrepr)
+        return {"title": match.group(1)} if match else {}
+
+
+def report(task_id: str | None, stages: dict, value=None, total=None, times: dict | None = None) -> None:
+    """Where a running song is: each stage's state, and how far the vocal separation has got."""
+    if not task_id:
+        return
+    with _lock:
+        entry = _active.get(task_id)
+        if entry is None:
+            return
+        changed = entry.get("stages") != stages
+        entry["stages"] = dict(stages)
+        if times is not None:
+            entry["times"] = times
+        if total:
+            entry["progress"] = min(1.0, max(0.0, value / total))
+    if changed:
+        _changed.set()  # the progress of a running stage rides the next heartbeat
 
 
 def publish():
@@ -74,7 +150,8 @@ def stop(**_):
 @task_received.connect
 def received(request=None, **_):
     with _lock:
-        _reserved[request.id] = {"id": request.id, "name": request.name, "args": repr(request.args)}
+        _reserved[request.id] = {"id": request.id, "name": request.name, "args": repr(request.args),
+                                 **describe(request.args)}
     _changed.set()
 
 
@@ -82,7 +159,8 @@ def received(request=None, **_):
 def running(task_id=None, task=None, args=None, **_):
     with _lock:
         _reserved.pop(task_id, None)
-        _active[task_id] = {"id": task_id, "name": task.name, "args": repr(args)}
+        _active[task_id] = {"id": task_id, "name": task.name, "args": repr(args), "started": time.time(),
+                            **describe(args)}
     _changed.set()
 
 
@@ -124,8 +202,33 @@ def snapshot(queue="celery", peek=20):
     for raw in values[-2]:
         try:
             headers = json.loads(raw).get("headers", {})
-            queued.append({"id": headers.get("id"), "name": headers.get("task"), "args": headers.get("argsrepr")})
+            queued.append({"id": headers.get("id"), "name": headers.get("task"), "args": headers.get("argsrepr"),
+                           **describe_repr(headers.get("argsrepr"))})
         except (ValueError, AttributeError):
             continue
-    return {"online": bool(workers), "workers": sorted(workers), "active": active,
+    # One message can arrive twice (a song promoted to the urgent queue is sent again under the same id), and the
+    # copy a busy worker holds is not a second song: list each task once, where it is furthest along.
+    seen = {t.get("id") for t in active}
+    reserved = _once(reserved, seen)
+    queued = _once(queued, seen)
+    # `now` is the server's clock: the page measures elapsed time against it, whatever its own clock says
+    return {"online": bool(workers), "workers": sorted(workers), "active": active, "now": time.time(),
             "reserved": reserved, "waiting": values[-1], "queued": queued}
+
+
+def _once(tasks, seen: set):
+    kept = []
+    for task in tasks:
+        if task.get("id") is not None:
+            if task["id"] in seen:
+                continue
+            seen.add(task["id"])
+        kept.append(task)
+    return kept
+
+
+def processing_ids() -> set[str]:
+    """Songs a worker is running or holds a process_request for: they are not finished, whatever the catalog lists."""
+    snap = snapshot()
+    return {t["track_id"] for t in snap["active"] + snap["reserved"] + snap["queued"]
+            if t.get("name") == "process_request" and t.get("track_id")}

@@ -842,6 +842,26 @@ def _ordered(entries, variants, names, duration_s, fold, same_artist, other_scri
 WORD_PROVIDERS = ("unison_entries", "kugou_entries", "binimum_entries", "spotify_entries", "netease_entries")
 
 
+def _by_confidence(sources, ordered):
+    """
+    The entries of every provider in one order that does not depend on which provider is asked first: those whose
+    artist matches by name, from all providers, then those that match only because the names are written in different
+    scripts. Within a tier the providers keep their order. Each is searched once, and only when it is reached.
+    `sources` is [(search, fetch, limit)], `search()` takes no arguments; yields (fetch, entry).
+    """
+    searched: dict[int, list[Entry]] = {}
+    for loose in (False, True):
+        for i, (search, fetch, limit) in enumerate(sources):
+            if i not in searched:
+                searched[i] = ordered(search())
+            for entry in [e for e in searched[i] if e.loose_artist == loose][:limit]:
+                yield fetch, entry
+
+
+def _no_fetch(entry: Entry) -> None:
+    """LRCLib's search answers with the lyrics already."""
+
+
 def find_word_entry(
     title: str,
     names: list[str],
@@ -861,14 +881,13 @@ def find_word_entry(
         entry = unison_for_video(video_id, duration_s)
         if entry and entry.word_lines and not is_unusable_lyrics(entry.synced or "", korean):
             return entry
-    for search_name, fetch_name, limit in TIMED_PROVIDERS:
-        if search_name not in WORD_PROVIDERS:
-            continue
-        search, fetch = globals()[search_name], globals()[fetch_name]
-        for entry in _ordered(search(variants, names), variants, names, duration_s, fold, same_artist, other_script)[:limit]:
-            fetch(entry)
-            if entry.word_lines and not is_unusable_lyrics(entry.synced or "", korean):
-                return entry
+    sources = [(lambda search=globals()[search_name]: search(variants, names), globals()[fetch_name], limit)
+               for search_name, fetch_name, limit in TIMED_PROVIDERS if search_name in WORD_PROVIDERS]
+    for fetch, entry in _by_confidence(
+            sources, lambda found: _ordered(found, variants, names, duration_s, fold, same_artist, other_script)):
+        fetch(entry)
+        if entry.word_lines and not is_unusable_lyrics(entry.synced or "", korean):
+            return entry
     return None
 
 
@@ -885,24 +904,21 @@ def find_entry(
 ) -> Optional[Entry]:
     """
     The provider entry that is this recording, with timed lyrics (`want="synced"`) or any
-    (`want="plain"`). None when nothing fits: no lyrics beat the wrong ones.
+    (`want="plain"`). None when nothing fits: no lyrics beat the wrong ones. An entry by the artist (by name) wins
+    over a looser one whichever provider has it: the order of the providers only breaks ties.
     """
     variants = title_variants(title)
     if korean is None:
         korean = wants_korean(title, names)
-
-    def ordered(entries: list[Entry]) -> list[Entry]:
-        return _ordered(entries, variants, names, duration_s, fold, same_artist, other_script)
-
-    for entry in ordered(lrclib_entries(variants)):
-        text = entry.synced if want == "synced" else entry.synced or entry.plain
+    sources = [(lambda: lrclib_entries(variants), _no_fetch, 10**6)]
+    sources += [(lambda search=search: search(variants, names), fetch, limit) for search, fetch, limit in timed_providers()]
+    for fetch, entry in _by_confidence(
+            sources, lambda found: _ordered(found, variants, names, duration_s, fold, same_artist, other_script)):
+        fetch(entry)
+        from_lrclib = fetch is _no_fetch
+        text = entry.synced if (want == "synced" or not from_lrclib) else entry.synced or entry.plain
         if text and not is_unusable_lyrics(text, korean):
+            if not from_lrclib and want != "synced":
+                entry.plain = plain_from_lrc(entry.synced)
             return entry
-    for search, fetch, limit in timed_providers():
-        for entry in ordered(search(variants, names))[:limit]:
-            fetch(entry)
-            if entry.synced and not is_unusable_lyrics(entry.synced, korean):
-                if want != "synced":
-                    entry.plain = plain_from_lrc(entry.synced)
-                return entry
     return None

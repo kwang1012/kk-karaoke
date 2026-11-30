@@ -178,7 +178,12 @@ def _artist_in_other_script(wanted: list[str], got: list[str]) -> bool:
     one of them being written in a different script is not evidence of a different artist.
     "BTS" against "Calvin Sparks" is (both Latin, and they differ).
     """
-    return bool(wanted and got) and all(_is_cjk(w) != _is_cjk(g) for w in wanted for g in got)
+    # A name with no letters ("5566") is written in no script, so it says nothing about who the artist is.
+    def written(name: str) -> bool:
+        return any(ch.isalpha() for ch in name)
+
+    return bool(wanted and got) and all(written(w) and written(g) and _is_cjk(w) != _is_cjk(g)
+                                        for w in wanted for g in got)
 
 
 # A music video runs longer than the studio cut it was made from (an intro, an outro, some talking)

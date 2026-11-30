@@ -36,7 +36,10 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(pr, "_separate", slow("vocals", 0.1))
     monkeypatch.setattr(pr.r2, "upload_track", lambda tid, job_id=None: slow("upload")())
     monkeypatch.setattr(pr, "_listen_and_verify", slow("verify"))
-    monkeypatch.setattr(pr, "extract_melody", slow("melody", 0.05))
+    monkeypatch.setattr(pr, "extract_melody", slow("melody-inline", 0.05))  # the task must not run it itself
+    monkeypatch.setattr(pr, "request_melody", lambda tid: note(f"melody:{tid}"))
+    monkeypatch.setattr(pr, "MELODY_ENABLED", True)
+    monkeypatch.setattr(pr, "LYRIC_CHECKS_ENABLED", True)
     monkeypatch.setattr(pr.r2, "retry_pending", lambda *a, **k: 0)
     monkeypatch.setattr(pr, "is_ready", lambda t: True)
     monkeypatch.setattr(pr, "save_track", lambda t: None)
@@ -76,9 +79,15 @@ def test_the_stems_are_saved_while_the_lyrics_are_checked(run):
     assert overlaps(log, "upload", "verify")
 
 
-def test_the_melody_comes_after_the_lyrics_are_checked(run):
+def test_the_melody_is_its_own_task_asked_for_after_the_lyrics_are_checked(run):
+    """Taking minutes of CPU, it must not hold the song's worker slot; it still waits for the checks, which can
+    replace or move the lyrics it is written against."""
     log = run()
-    assert span(log, "melody")[0] >= span(log, "verify")[1]
+    names = [what for what, _ in log["events"]]
+    assert "melody-inline:start" not in names
+    assert names.count(f"melody:{VID}") == 1
+    assert [t for w, t in log["events"] if w == f"melody:{VID}"][0] >= span(log, "verify")[1]
+    assert log["published"][-1][0] == "ready"
 
 
 def test_the_last_message_says_ready_with_every_stage_done(run):
@@ -114,9 +123,30 @@ def test_a_song_that_is_already_finished_is_not_processed_again(run, monkeypatch
     assert log["published"][-1][0] == "ready"
 
 
-def test_a_song_without_its_melody_still_gets_the_finishing_steps(run, monkeypatch, tmp_path):
+def test_a_song_without_its_melody_is_finished_and_only_the_melody_is_asked_for(run, monkeypatch, tmp_path):
     for prefix in ("vocal", "instrumental", "lyrics"):  # no midi yet
         (tmp_path / f"{prefix}-{VID}").write_text("x")
     monkeypatch.setattr(pr, "read_meta", lambda tid: {"audio_check": "confirmed"})
     log = run()
-    assert {"verify", "melody"} <= {what.split(":")[0] for what, _ in log["events"]}
+    names = [what for what, _ in log["events"]]
+    assert "verify:start" not in names and names == [f"melody:{VID}"]  # nothing to redo, so no slot is held for it
+    assert log["published"][-1][0] == "ready"
+
+
+def test_with_the_melody_and_the_checks_off_a_song_is_finished_without_either(run, monkeypatch):
+    monkeypatch.setattr(pr, "MELODY_ENABLED", False)
+    monkeypatch.setattr(pr, "LYRIC_CHECKS_ENABLED", False)
+    log = run()
+    names = {what.split(":")[0] for what, _ in log["events"]}
+    assert not names & {"verify", "melody", "melody-inline"}
+    status, stages = log["published"][-1]
+    assert status == "ready" and set(stages.values()) == {"done"}
+
+
+def test_with_the_checks_off_a_song_without_an_audio_check_is_already_processed(run, monkeypatch, tmp_path):
+    for prefix in ("vocal", "instrumental", "lyrics"):
+        (tmp_path / f"{prefix}-{VID}").write_text("x")
+    monkeypatch.setattr(pr, "LYRIC_CHECKS_ENABLED", False)
+    monkeypatch.setattr(pr, "MELODY_ENABLED", False)
+    log = run()
+    assert [what for what, _ in log["events"]] == [] and log["published"][-1][0] == "ready"

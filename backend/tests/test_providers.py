@@ -500,3 +500,49 @@ def test_japanese_version_is_unusable_for_a_korean_song():
     assert not pv.is_unusable_lyrics(japanese)  # a Japanese song keeps its own words
     assert pv.wants_korean("사랑해", ["아이유"])
     assert not pv.wants_korean("Dynamite", ["BTS"])
+
+
+def test_a_name_without_letters_is_not_another_script():
+    """"5566" is a band, not a Latin-script spelling of every Chinese artist: it must not match a song by twelve others."""
+    from services.lyrics_sources import _artist_in_other_script
+    assert not _artist_in_other_script(["5566"], ["张晋", "高瀚宇", "白举纲"])
+    assert _artist_in_other_script(["Nine Chen"], ["陳零九"])  # the case the rule exists for
+    assert not _artist_in_other_script(["BTS"], ["Calvin Sparks"])
+
+
+def _provider(entries, fetched):
+    def search(variants, names):
+        return list(entries)
+
+    def fetch(entry):
+        fetched.append(entry.source)
+    return search, fetch
+
+
+def test_an_artist_match_from_a_later_provider_beats_a_looser_one_from_an_earlier(monkeypatch):
+    """The first provider asked must not win just by being first: the artist's own sheet may be at the next one."""
+    from services import providers
+    from services.lyrics_sources import _norm, _same_artist, _artist_in_other_script
+    other_artist = providers.Entry("netease", "Song", ["陈零九"], 200.0, synced="[00:01.00]wrong")
+    same_artist = providers.Entry("qq", "Song", ["Nine Chen"], 201.0, synced="[00:01.00]right")
+    fetched: list[str] = []
+    first, second = _provider([other_artist], fetched), _provider([same_artist], fetched)
+    monkeypatch.setattr(providers, "lrclib_entries", lambda variants: [])
+    monkeypatch.setattr(providers, "timed_providers", lambda: [(first[0], first[1], 3), (second[0], second[1], 3)])
+    entry = providers.find_entry("Song", ["Nine Chen"], 200.0, fold=_norm, same_artist=_same_artist,
+                                 other_script=_artist_in_other_script)
+    assert entry is same_artist and not entry.loose_artist
+    assert fetched == ["qq"]  # the looser netease sheet was never even downloaded
+
+
+def test_a_looser_match_is_still_used_when_nothing_better_exists(monkeypatch):
+    from services import providers
+    from services.lyrics_sources import _norm, _same_artist, _artist_in_other_script
+    loose = providers.Entry("netease", "Song", ["陈零九"], 200.0, synced="[00:01.00]words")
+    fetched: list[str] = []
+    first, second = _provider([loose], fetched), _provider([], fetched)
+    monkeypatch.setattr(providers, "lrclib_entries", lambda variants: [])
+    monkeypatch.setattr(providers, "timed_providers", lambda: [(first[0], first[1], 3), (second[0], second[1], 3)])
+    entry = providers.find_entry("Song", ["Nine Chen"], 200.0, fold=_norm, same_artist=_same_artist,
+                                 other_script=_artist_in_other_script)
+    assert entry is loose and entry.loose_artist

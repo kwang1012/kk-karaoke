@@ -10,11 +10,12 @@ from typing import Any, Optional, Union
 from celery import current_task
 from celery.signals import task_prerun, task_received, task_revoked, worker_ready
 
+from config import LYRIC_CHECKS_ENABLED, MELODY_ENABLED
 from utils import NO_VOCALS_DIR, LYRICS_DIR, VOCALS_DIR, RAW_AUDIO_DIR
 from models.track import Artist, Track, is_video_id
 from managers.websocket import WebSocketManager
 from services.downloader import download_audio
-from services import admin, audio_check, candidates, library, lyrics_align
+from services import admin, audio_check, worker_status, candidates, library, lyrics_align
 from services.library import save_track
 from services.lyrics_sources import Recording, add_word_timing, artist_aliases, discard_lyrics, find_lyrics, find_lyrics_checked, find_plain_lyrics, lyrics_summary, parse_lrc, _norm, read_meta, save_plain, save_result, sheet_is_wrong_language, sheet_script_mismatch, verify_against_audio, video_duration_s, write_meta
 from services.pitcher import extract_melody
@@ -43,9 +44,15 @@ def _publish_status(track: Track, status: str, **extra):
 def process_request(track: Union[dict[str, Any], Track]):
     if isinstance(track, dict):
         track = Track(**track)
+    job_id = current_task.request.id if current_task else None
     try:
         _process_track(track)
-    except r2.UploadCancelledError:
+    except (worker_status.TaskCancelled, r2.UploadCancelledError):
+        if worker_status.cancel_requested(job_id):
+            # An admin stopped it: leave nothing half-done, and tell the room the song did not make it.
+            Path(RAW_AUDIO_DIR, f"{track.id}.mp3").unlink(missing_ok=True)
+            _publish_status(track, "error", message="Cancelled by an admin")
+            worker_status.clear_cancel(job_id)
         return None
     except r2.PendingUploadError:
         _publish_status(track, "submitted", message="Waiting for storage upload")
@@ -171,6 +178,32 @@ def _find_lyrics(track: Track, who: _Identity, korean: Optional[bool] = None, sk
         _schedule_lyrics_retry(track.id, 0)
 
 
+def _request_melody_later(track_id: str) -> None:
+    """The melody (the piano roll and score) is an extra that takes minutes of CPU: a song is done, and its worker slot
+    free, without it. It runs as its own task, behind the songs that are waiting; a song that has one is left alone."""
+    if not MELODY_ENABLED:
+        return
+    try:
+        if not r2.local("midi", track_id).exists():
+            request_melody(track_id)
+    except Exception as e:  # the client asks for it again when it opens the song
+        print(f"Could not queue the melody for {track_id}: {e!r}")
+
+
+class _Step:
+    """Logs how long a slow step took, so the one that makes a song wait is visible in the worker's log."""
+
+    def __init__(self, track_id: str, label: str):
+        self.track_id, self.label = track_id, label
+
+    def __enter__(self):
+        self.began = time.monotonic()
+
+    def __exit__(self, *_):
+        print(f"Step for {self.track_id}: {self.label} {time.monotonic() - self.began:.1f}s")
+        return False
+
+
 def _listen_and_verify(track: Track, who: _Identity) -> None:
     """With the vocal stem on disk: transcribe when nothing has the song, then check the timing."""
     # The stems are being saved in the background: read the file on disk, not what the catalog lists so far.
@@ -180,7 +213,9 @@ def _listen_and_verify(track: Track, who: _Identity) -> None:
         return
     # A Latin title can hide that the song is Korean: the singing cannot. Swap a Japanese version's sheet.
     try:
-        if sheet_is_wrong_language(track.id, vocal):
+        with _Step(track.id, "language check"):
+            wrong_language = sheet_is_wrong_language(track.id, vocal)
+        if wrong_language:
             print(f"{track.id} is sung in Korean but its lyrics are Japanese; looking again")
             discard_lyrics(track.id)
             _find_lyrics(track, who, korean=True)
@@ -188,7 +223,9 @@ def _listen_and_verify(track: Track, who: _Identity) -> None:
         print(f"Language check failed for {track.id}: {e!r}")
     # The sheet may be in another language altogether (English words on a Mandarin song titled in English).
     try:
-        if sheet_script_mismatch(track.id, vocal):
+        with _Step(track.id, "script check"):
+            script_mismatch = sheet_script_mismatch(track.id, vocal)
+        if script_mismatch:
             print(f"{track.id}: the lyrics are in a different language than the singing; looking again")
             discard_lyrics(track.id)
             _find_lyrics(track, who, skip_ytmusic=True)
@@ -196,7 +233,8 @@ def _listen_and_verify(track: Track, who: _Identity) -> None:
         print(f"Script check failed for {track.id}: {e!r}")
     # Only the words exist: place them on the singing so the song can be sung along to.
     try:
-        timed = lyrics_align.time_plain_words(track.id)
+        with _Step(track.id, "timing plain words"):
+            timed = lyrics_align.time_plain_words(track.id)
         if timed:
             print(f"Timed {timed} lines of plain lyrics for {track.id}")
     except Exception as e:
@@ -205,7 +243,8 @@ def _listen_and_verify(track: Track, who: _Identity) -> None:
     # The vocal stem is the one thing that is certainly this recording's audio: use it
     # to confirm the lyric timing, or to move it when the whole sheet is off.
     try:
-        check = verify_against_audio(track.id, vocal)
+        with _Step(track.id, "audio check"):
+            check = verify_against_audio(track.id, vocal)
         if check:
             print(f"Audio check for {track.id}: {check.status} (offset {check.offset_s:+.2f}s, z={check.z:.1f})")
     except Exception as e:
@@ -246,19 +285,29 @@ class _Pipeline:
         self.lock = threading.Lock()
         self.state = {name: ("pending" if name in wanted else "done") for name in PIPELINE_STAGES}
         self.started: dict[str, float] = {}
+        self.started_at: dict[str, float] = {}  # wall clock, for the admin page
         self.took: dict[str, float] = {}
         self.begun = time.monotonic()
+        self.job_id = current_task.request.id if current_task else None  # worker threads have no current task
+
+    def check_cancelled(self) -> None:
+        worker_status.check_cancelled(self.job_id)
 
     def set(self, stage: str, state: str, **extra) -> None:
+        if state == "running":
+            self.check_cancelled()  # every stage start and every progress tick is a place to stop
         with self.lock:
             now = time.monotonic()
             if state == "running":
                 self.started.setdefault(stage, now)
+                self.started_at.setdefault(stage, time.time())
             elif stage in self.started:
                 self.took[stage] = now - self.started[stage]
             self.state[stage] = state
             snapshot = dict(self.state)
             status = next((s for name, s in _STATUS_OF_STAGE if snapshot[name] == "running"), None)
+            times = {n: {"start": self.started_at[n], "took": self.took.get(n)} for n in self.started_at}
+        worker_status.report(self.job_id, snapshot, extra.get("value"), extra.get("total"), times)
         _publish_status(self.track, status or "separating", stages=snapshot, **extra)
 
     def stage(self, name: str):
@@ -292,16 +341,16 @@ def _process_track(track: Track):
     # left to do. A job runs again for such a song when it was interrupted (a worker restart puts every running job back
     # in the queue) or asked twice; redoing the melody and the lyrics check took minutes of CPU and held a worker slot
     # that songs still waiting needed.
-    if (not need_audio and lyrics_exist and r2.local("midi", track.id).exists()
-            and "audio_check" in read_meta(track.id)):
+    if not need_audio and lyrics_exist and (not LYRIC_CHECKS_ENABLED or "audio_check" in read_meta(track.id)):
         print(f"{track.id} is already processed; nothing to do")
         save_track(track)
         _publish_status(track, "ready", stages={name: "done" for name in PIPELINE_STAGES})
+        _request_melody_later(track.id)
         return
 
     who = _identify(track)
     wanted = tuple(name for name, needed in (("lyrics", not lyrics_exist), ("audio", need_audio),
-                                             ("vocals", need_audio), ("saving", True), ("polishing", True)) if needed)
+                                             ("vocals", need_audio), ("saving", True), ("polishing", LYRIC_CHECKS_ENABLED)) if needed)
     pipeline = _Pipeline(track, wanted)
     pipeline.set("lyrics", pipeline.state["lyrics"])  # announces the plan: every stage and where it stands
 
@@ -318,7 +367,8 @@ def _process_track(track: Track):
     def get_audio():
         with pipeline.stage("audio"):
             if not _take_prefetched(track.id):
-                download_audio(track.id, search_term, target_duration_s=who.duration_s, video_id=who.video_id, title=who.title)
+                download_audio(track.id, search_term, target_duration_s=who.duration_s, video_id=who.video_id, title=who.title,
+                               cancelled=pipeline.check_cancelled)
 
     with ThreadPoolExecutor(2, thread_name_prefix="stage") as pool:
         jobs = []
@@ -330,7 +380,7 @@ def _process_track(track: Track):
             job.result()  # a failed download fails the song; lyrics never raise (see _find_lyrics)
 
     saving: Optional[Future] = None
-    job_id = current_task.request.id if current_task else None
+    job_id = pipeline.job_id
     stems_pool = ThreadPoolExecutor(1, thread_name_prefix="stems")
     try:
         if need_audio:
@@ -348,12 +398,10 @@ def _process_track(track: Track):
         else:
             pipeline.set("saving", "done")
 
-        with pipeline.stage("polishing"):
-            _listen_and_verify(track, who)
-            try:
-                extract_melody(track.id)
-            except Exception as e:  # the piano roll and score are extras: a song without them still plays
-                print(f"Melody extraction failed for {track.id}: {e!r}")
+        if LYRIC_CHECKS_ENABLED:
+            with pipeline.stage("polishing"):
+                _listen_and_verify(track, who)
+                pipeline.check_cancelled()
 
         if saving is not None:
             saving.result()
@@ -371,6 +419,7 @@ def _process_track(track: Track):
     with pipeline.stage("saving"):
         r2.upload_track(track.id, job_id=job_id)
     _publish_status(track, "ready", stages={name: "done" for name in PIPELINE_STAGES})
+    _request_melody_later(track.id)
     print(pipeline.summary())
 
 

@@ -45,6 +45,9 @@ class UploadCancelledError(RuntimeError):
 
 def _check_job(job_id):
     if job_id:
+        from services import worker_status
+        if worker_status.cancel_requested(job_id):
+            raise UploadCancelledError("An admin cancelled the producing job")
         job = catalog.job(job_id)
         if job and job["state"] == "cancelled":
             raise UploadCancelledError("The producing job was cancelled")

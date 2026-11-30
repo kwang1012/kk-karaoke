@@ -12,6 +12,8 @@ from services import tasks
 def worker(monkeypatch):
     asked: list[str] = []
     track._melody_requested.clear()
+    monkeypatch.setattr(track, "MELODY_ENABLED", True)
+    monkeypatch.setattr(track.worker_status, "processing_ids", lambda: set())
     monkeypatch.setattr(track.catalog, "is_ready", lambda _: True)
     monkeypatch.setattr(tasks.Celery, "send_task", lambda self, name, args, **kw: asked.append(args[0]))
     return asked

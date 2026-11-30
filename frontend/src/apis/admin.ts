@@ -1,3 +1,4 @@
+import type { StageName, Stages } from 'src/utils/stages';
 import { infiniteQueryOptions } from '@tanstack/react-query';
 import { api } from 'src/utils/api';
 
@@ -31,9 +32,25 @@ export type AdminSongPage = {
   counts: Record<SongFilter, number>;
 };
 
-export type TaskInfo = { id: string | null; name: string | null; args: string | null; worker?: string };
+export type TaskInfo = {
+  id: string | null;
+  name: string | null;
+  args: string | null;
+  worker?: string;
+  /** For a song's task: what it is about, where it stands, and how far the vocal separation has got (0-1). */
+  title?: string;
+  artists?: string[];
+  track_id?: string;
+  stages?: Stages;
+  progress?: number;
+  /** Server clock (seconds) when the task started, and per stage when it started and how long it took (null: running). */
+  started?: number;
+  times?: Partial<Record<StageName, { start: number; took: number | null }>>;
+};
 export type WorkerStatus = {
   online: boolean;
+  /** The server's clock (seconds) when this was read. */
+  now: number;
   workers: string[];
   active: TaskInfo[];
   reserved: TaskInfo[];
@@ -110,6 +127,7 @@ export const admin = {
   closeRoom: (id: string) => api.delete(`admin/rooms/${encodeURIComponent(id)}`),
   worker: (signal?: AbortSignal) => api.get<WorkerStatus>('admin/worker', { signal }).then((r) => r.data),
   failures: (signal?: AbortSignal) => api.get<{ failures: Failure[] }>('admin/failures', { signal }).then((r) => r.data.failures),
+  cancelTask: (id: string) => api.post(`admin/worker/tasks/${encodeURIComponent(id)}/cancel`),
   clearFailures: () => api.delete('admin/failures'),
   storage: () => api.get<StorageUsage>('admin/storage').then((r) => r.data),
   r2: () => api.get<R2Compare>('admin/r2', SLOW).then((r) => r.data),

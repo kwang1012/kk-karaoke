@@ -28,6 +28,10 @@ WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 
 # Modal: run vocal separation on a cloud GPU instead of this machine. Deploy backend/modal_app.py
 # first; Modal credentials come from `modal setup` or MODAL_TOKEN_ID / MODAL_TOKEN_SECRET.
+# Off for now: the melody (piano roll and score) and the timing checks (language, script, plain-word timing, audio
+# check) cost minutes of CPU per song and nothing depends on them. Set to 1 to bring them back.
+MELODY_ENABLED = os.getenv("MELODY_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+LYRIC_CHECKS_ENABLED = os.getenv("LYRIC_CHECKS_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 USE_MODAL = os.getenv("USE_MODAL", "").strip().lower() in ("1", "true", "yes", "on")
 MODAL_APP_NAME = os.getenv("MODAL_APP_NAME", "kkaraoke")
 

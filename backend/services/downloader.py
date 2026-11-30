@@ -101,6 +101,7 @@ def download_audio(
     target_duration_s: float | None = None,
     video_id: str | None = None,
     title: str | None = None,
+    cancelled=None,
 ) -> None:
     """
     Downloads a YouTube video's audio. With `video_id` (the recording the lyrics were
@@ -114,7 +115,7 @@ def download_audio(
         print(f"Downloading audio for resolved recording {video_id}")
     else:
         url = _search_best_url(search_term, target_duration_s, title)
-    _download(sid, search_term, url)
+    _download(sid, search_term, url, cancelled)
     _verify_length(Path(RAW_AUDIO_DIR, sid + ".mp3"), target_duration_s)
 
 
@@ -191,7 +192,7 @@ def _abort_if_slow(clock=time.monotonic):
     return hook
 
 
-def _download(sid: str, search_term: str, url: str) -> None:
+def _download(sid: str, search_term: str, url: str, cancelled=None) -> None:
     audio_path = os.path.join(RAW_AUDIO_DIR, sid + ".%(ext)s")
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         ydl_opts = {
@@ -212,8 +213,13 @@ def _download(sid: str, search_term: str, url: str) -> None:
             # built per attempt: a rotating proxy gives each attempt a new IP
             **_network_opts(),
         }
+        hooks = []
         if YTDLP_PROXY:  # without one the next attempt has the same IP: waiting is all there is
-            ydl_opts["progress_hooks"] = [_abort_if_slow()]
+            hooks.append(_abort_if_slow())
+        if cancelled:  # raises when an admin cancels the song; it ends the download wherever it is
+            hooks.append(lambda _progress: cancelled())
+        if hooks:
+            ydl_opts["progress_hooks"] = hooks
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([url])

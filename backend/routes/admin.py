@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 from typing import Literal
 from fastapi.responses import JSONResponse
 
@@ -65,7 +65,16 @@ def delete_song(track_id: str):
 
 @router.get("/worker")
 def worker():
-    return admin.worker_status()
+    return admin.worker_status(name_songs=True)
+
+
+@router.post("/worker/tasks/{task_id}/cancel")
+def cancel_task(task_id: str = Path(..., pattern=r"^[0-9a-fA-F-]{8,64}$")):
+    try:
+        admin.cancel_task(task_id)
+    except Exception as exc:  # Redis or the broker unreachable: say so rather than pretend it stopped
+        raise HTTPException(status_code=503, detail=f"Could not cancel: {type(exc).__name__}") from exc
+    return {"cancelled": True}
 
 
 @router.get("/failures")

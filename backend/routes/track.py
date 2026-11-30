@@ -5,6 +5,8 @@ import time
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, JSONResponse
 from managers import catalog
+from config import MELODY_ENABLED
+from services import worker_status
 from services.tasks import request_melody
 from utils import STORAGE_DIR, get_instrumental_path, get_midi_path, get_vocal_path
 
@@ -20,11 +22,20 @@ _melody_requested: dict[str, float] = {}
 
 
 def _should_request_melody(song_id: str) -> bool:
+    if not MELODY_ENABLED:
+        return False
     now = time.monotonic()
     if now - _melody_requested.get(song_id, -MELODY_REASK_S) < MELODY_REASK_S:
         return False
     if not catalog.is_ready(song_id):
         return False
+    # A song whose stems are saved can be sung while its processing goes on, and the melody is part of that: asking
+    # for it now would do the same work twice and take another worker slot. The client asks again in a few seconds.
+    try:
+        if song_id in worker_status.processing_ids():
+            return False
+    except Exception:  # Redis trouble: fall back to asking, which D1 deduplicates
+        pass
     _melody_requested[song_id] = now
     return True
 
@@ -94,6 +105,8 @@ def get_midi(filename: str):
         # Processed before melodies existed: have the worker find it, and let the client ask again.
         # D1 deduplicates the active job across all API processes and restarts.
         request_melody(filename)
+    if not file_path and not MELODY_ENABLED:
+        return JSONResponse(status_code=404, content={"error": "No notes detected"})  # none is being made: do not wait
     if not file_path:
         return JSONResponse(status_code=202, content={"status": "pending"})
     with open(file_path, "rb") as f:

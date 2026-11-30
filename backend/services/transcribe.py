@@ -88,7 +88,30 @@ MIN_LANGUAGE_PROB = 0.6
 _language_model = None
 
 
+_sung_languages: dict = {}
+_sung_languages_lock = threading.Lock()
+
+
 def sung_language(path: str) -> Optional[str]:
+    """What is sung in a vocal stem, remembered per file: a song's language and script checks both ask, and each
+    answer is several Whisper passes on the CPU. A changed file (a redone separation) is asked again."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    key = (path, stat.st_mtime_ns, stat.st_size)
+    with _sung_languages_lock:
+        if key in _sung_languages:
+            return _sung_languages[key]
+    language = _detect_sung_language(path)
+    with _sung_languages_lock:
+        if len(_sung_languages) >= 64:
+            _sung_languages.clear()
+        _sung_languages[key] = language
+    return language
+
+
+def _detect_sung_language(path: str) -> Optional[str]:
     """
     The language sung in a vocal stem ("ko", "ja", ...): what Whisper hears in a few 30-second
     windows, the most common one among those it is sure of. None when the stem is too short

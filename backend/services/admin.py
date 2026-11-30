@@ -269,16 +269,63 @@ def clear_failures() -> None:
     r.delete(FAILURES_KEY)
 
 
-def worker_status() -> dict:
-    """Read worker-published telemetry without waiting for Celery control replies."""
+def worker_status(name_songs: bool = False) -> dict:
+    """Read worker-published telemetry without waiting for Celery control replies. Only the admin page wants song
+    titles looked up; the health check, which runs constantly, must stay a Redis read."""
     import redis
     from services.worker_status import snapshot
 
     try:
-        return snapshot(CELERY_QUEUE, QUEUE_PEEK)
+        result = snapshot(CELERY_QUEUE, QUEUE_PEEK)
+        if name_songs:
+            _name_songs(result["active"] + result["reserved"] + result["queued"])
+        return result
     except redis.RedisError as exc:
         return {"online": False, "workers": [], "active": [], "reserved": [],
                 "waiting": 0, "queued": [], "error": f"Redis unavailable: {type(exc).__name__}"}
+
+
+_NAMES: dict[str, tuple[float, dict | None]] = {}
+_NAME_TTL_S = 600
+_NAME_LOOKUPS = 8  # per poll: the admin page polls every few seconds, and each lookup is a catalog query
+
+
+def _name_songs(tasks: list[dict]) -> None:
+    """Tasks that only carry a song's id (melody, lyrics retries) get its title from the catalog, remembered for a while."""
+    from managers import catalog
+
+    now = time.monotonic()
+    budget = _NAME_LOOKUPS
+    for task in tasks:
+        song_id = task.get("track_id")
+        if not song_id or task.get("title"):
+            continue
+        cached = _NAMES.get(song_id)
+        if cached is None or now - cached[0] > _NAME_TTL_S:
+            if budget <= 0:
+                continue
+            budget -= 1
+            try:
+                cached = (now, catalog.song(song_id))
+            except Exception:  # a catalog outage must not hide the worker's state
+                continue
+            if len(_NAMES) > 500:
+                _NAMES.clear()
+            _NAMES[song_id] = cached
+        meta = cached[1] or {}
+        if meta.get("name"):
+            task["title"] = meta["name"]
+            task["artists"] = [a.get("name") for a in meta.get("artists") or [] if isinstance(a, dict) and a.get("name")]
+
+
+def cancel_task(task_id: str) -> None:
+    """Stop a song's processing. A task that is waiting is revoked and never starts; one that is running stops
+    at its next checkpoint (a stage start, a progress tick, a download tick, an upload), and the worker cleans up."""
+    from services import worker_status
+    from services.tasks import celery
+
+    worker_status.request_cancel(task_id)
+    celery.control.revoke(task_id)
 
 
 def _kinds() -> list[tuple[str, str, str]]:

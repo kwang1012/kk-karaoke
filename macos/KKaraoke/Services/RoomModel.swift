@@ -143,6 +143,7 @@ final class RoomModel {
     /// Set by whatever else decides what plays next (Spotify). Asked, with the song waiting after this one, when a song
     /// ends or this Mac skips; true means it has taken that decision, and the queue stays where it is.
     @ObservationIgnored var nextOverride: ((Track?) -> Bool)?
+    @ObservationIgnored var previousOverride: (() -> Bool)?
 
     /// A pitch heard from a phone is good for this long, and singing counts as going on for this long after it.
     static let remotePitchFresh = 0.3
@@ -655,7 +656,10 @@ final class RoomModel {
     }
 
     private func goPrevious() async {
-        if followsSpotify { player?.perform(.seek(0), fromRemote: true); publish(force: true, full: true); return }
+        if followsSpotify {
+            if previousOverride?() == true { wantsPlay = true; return }
+            player?.perform(.seek(0), fromRemote: true); publish(force: true, full: true); return
+        }
         // a few seconds in, "previous" starts the song again, as every player does
         if let player, player.currentTime > 3 || queueIdx <= 0 { player.perform(.seek(0), fromRemote: true); publish(force: true, full: true); return }
         await setIndex(queueIdx - 1, announce: .previous)

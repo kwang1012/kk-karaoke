@@ -165,6 +165,7 @@ final class SpotifyTakeover {
     self.room = room
     clientProvider = client
     room.nextOverride = { [weak self] _ in self?.skip() ?? false }
+    room.previousOverride = { [weak self] in self?.goBack() ?? false }
     player.onLyricsOnlyControl = { [weak self] control in self?.lyricsOnlyControl(control) }
     room.onSongProgress = { [weak self] id, status, progress in self?.songProgress(id, status, progress) }
     if isEnabled { start(userStarted: false) } else { restoreVolume() } // a crash while singing would have left Spotify silent
@@ -637,6 +638,18 @@ final class SpotifyTakeover {
       await restoringVolume()
       try? await control { try await web.play() }
     }
+  }
+
+  /// Goes back to Spotify's previous song (or to the start of this one, a few seconds in).
+  @discardableResult
+  func goBack() -> Bool {
+    guard isEnabled, web.isConnected, web.canControl else { return false }
+    send {
+      try await $0.previous()
+      try? await $0.play()
+    }
+    pollSoon = true
+    return true
   }
 
   /// Moves on to Spotify's next song: the Next button, and the end of a song. There is no queue of our own to consult.

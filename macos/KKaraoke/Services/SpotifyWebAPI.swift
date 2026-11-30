@@ -288,6 +288,8 @@ final class SpotifyWebAuth {
   func pause() async throws { try await command("PUT", "/me/player/pause") }
   func play() async throws { try await command("PUT", "/me/player/play") }
   func next() async throws { try await command("POST", "/me/player/next") }
+  /// Spotify's own rule: a few seconds in, it starts the song again; early on, it goes back one.
+  func previous() async throws { try await command("POST", "/me/player/previous") }
   func seek(to seconds: Double) async throws { try await command("PUT", "/me/player/seek", ["position_ms": String(Int(max(0, seconds) * 1000))]) }
   func setVolume(_ percent: Int) async throws {
     try await command("PUT", "/me/player/volume", ["volume_percent": String(min(100, max(0, percent)))])

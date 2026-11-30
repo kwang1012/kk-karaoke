@@ -12,6 +12,7 @@ from services import library
 from utils import LYRICS_DIR, MIDI_DIR, NO_VOCALS_DIR, RAW_AUDIO_DIR, STORAGE_DIR, TRACKS_DIR, VOCALS_DIR
 
 FAILURES_KEY = "admin:failures"
+MIN_DELAY_S = 0.05  # the lyrics screen moves in steps of 0.1 s
 MAX_FAILURES = 50
 CELERY_QUEUE = "celery"  # Celery's default queue, which is what the worker listens on
 QUEUE_PEEK = 20
@@ -58,7 +59,36 @@ _SONG_FILTERS = {"all": "1", "notReady": "ready=0", "noLyrics": "synced=0 AND pl
                  "attention": "ready=1 AND ((synced=0 AND plain=0) OR (edited=0 AND (synced=0 OR confidence IN ('approximate','unsynced'))))",
                  # Lyrics the vocal stem disagreed with: shifted to fit, no fit at all (likely the wrong song's
                  # lyrics), or too uncertain to trust.
-                 "badTiming": "synced=1 AND (check_status IN ('corrected','mismatch') OR confidence='approximate' OR audit='flagged')"}
+                 "badTiming": "synced=1 AND (check_status IN ('corrected','mismatch') OR confidence='approximate' OR audit='flagged')",
+                 # Playable songs a singer has nudged the lyrics of (the delay is in Redis: its ids come as a parameter).
+                 "delayed": "ready=1 AND id IN (SELECT value FROM json_each(?))"}
+
+
+def track_delays() -> dict[str, float]:
+    """
+    Songs a singer has nudged on the lyrics screen: id -> seconds the lyrics are held back (negative: shown
+    early). Redis holds them, not the catalog. With Redis down, none: a list is still better than an error.
+    """
+    from managers.db import get_redis
+    from redis_keys import RedisKeys
+
+    prefix = RedisKeys.track_delay("")
+    try:
+        redis = get_redis()
+        keys = list(redis.scan_iter(match=prefix + "*", count=500))
+        values = redis.mget(keys) if keys else []
+    except Exception:  # noqa: BLE001 - the lyrics list must not depend on a side channel
+        return {}
+    out: dict[str, float] = {}
+    for key, value in zip(keys, values):
+        try:
+            delay = float(value)
+        except (TypeError, ValueError):
+            continue
+        name = key.decode() if isinstance(key, bytes) else key
+        if abs(delay) >= MIN_DELAY_S:
+            out[name[len(prefix):]] = round(delay, 2)
+    return out
 
 
 def song_page(limit=50, cursor=None, q="", filter="all"):
@@ -67,8 +97,10 @@ def song_page(limit=50, cursor=None, q="", filter="all"):
     q = q.strip()
     if filter not in _SONG_FILTERS or not 1 <= limit <= 100:
         raise ValueError("Invalid song page parameters")
+    delays = track_delays()
+    delayed_ids = json.dumps(sorted(delays))
     seek = ""
-    params = [q, q]
+    params = [q, q] + ([delayed_ids] if filter == "delayed" else [])
     if cursor:
         try:
             point = json.loads(base64.b64decode(cursor, altchars=b'-_', validate=True))
@@ -87,14 +119,15 @@ def song_page(limit=50, cursor=None, q="", filter="all"):
             COALESCE(SUM(ready=1 AND melody=0),0) AS no_melody,
             COALESCE(SUM(synced=1 AND (check_status IN ('corrected','mismatch') OR confidence='approximate' OR audit='flagged')),0) AS bad_timing,
             COALESCE(SUM(ready=1),0) AS ready_count,
-            COALESCE(SUM(""" + _SONG_FILTERS["attention"] + """),0) AS attention FROM searched""", [q, q]),
+            COALESCE(SUM(""" + _SONG_FILTERS["attention"] + """),0) AS attention,
+            COALESCE(SUM(""" + _SONG_FILTERS["delayed"] + """),0) AS delayed FROM searched""", [q, q, delayed_ids]),
         (_SONG_SUMMARY + f"SELECT * FROM searched WHERE {_SONG_FILTERS[filter]}{seek} ORDER BY updated DESC,id DESC LIMIT ?",
          params + [limit + 1]),
     ])
     count = results[0]["results"][0]
     counts = {"all": count["all_count"], "notReady": count["not_ready"],
               "noLyrics": count["no_lyrics"], "noMelody": count["no_melody"], "badTiming": count["bad_timing"],
-              "ready": count["ready_count"], "attention": count["attention"]}
+              "ready": count["ready_count"], "attention": count["attention"], "delayed": count["delayed"]}
     page = results[1]["results"]
     next_cursor = None
     if len(page) > limit:
@@ -107,7 +140,8 @@ def song_page(limit=50, cursor=None, q="", filter="all"):
               "instrumental_bytes": row["instrumental_bytes"], "melody": bool(row["melody"]),
               "lyrics": {"synced": bool(row["synced"]), "plain": bool(row["plain"]), "words": bool(row["words"]),
                          "source": row["source"], "confidence": row["confidence"], "edited": bool(row["edited"]),
-                         "check": row["check_status"], "offset": row["check_offset"]},
+                         "check": row["check_status"], "offset": row["check_offset"],
+                         "delay": delays.get(row["id"], 0)},
               "updated": int(row["updated"] * 1000)} for row in page[:limit]]
     return {"songs": songs, "next_cursor": next_cursor, "total": counts[filter], "counts": counts}
 

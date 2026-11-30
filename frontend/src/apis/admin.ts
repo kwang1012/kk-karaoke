@@ -20,11 +20,13 @@ export type AdminSong = {
     edited: boolean;
     check: 'confirmed' | 'corrected' | 'mismatch' | 'inconclusive' | null;
     offset: number | null;
+    /** Seconds a singer holds the lyrics back on the lyrics screen (negative: shows them early). */
+    delay: number;
   };
   updated: number;
 };
 
-export type SongFilter = 'all' | 'notReady' | 'noLyrics' | 'noMelody' | 'badTiming' | 'ready' | 'attention';
+export type SongFilter = 'all' | 'notReady' | 'noLyrics' | 'noMelody' | 'badTiming' | 'ready' | 'attention' | 'delayed';
 export type AdminSongPage = {
   songs: AdminSong[];
   nextCursor: string | null;
@@ -77,6 +79,8 @@ export type LyricsReport = {
   name: string | null;
   artists: string[];
   count: number;
+  /** Where in the song (seconds) singers were when they reported, earliest first. */
+  positions: number[];
   firstReported: number;
   lastReported: number;
 };

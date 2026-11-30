@@ -4,6 +4,7 @@ import { Pencil, RefreshCw, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { admin } from 'src/apis/admin';
 import { Button } from 'src/components/ui/button';
+import { clock } from 'src/components/LyricsEditor/ReportBanner';
 import { useT } from 'src/i18n';
 import { usePageTitle } from 'src/hooks/documentTitle';
 
@@ -44,6 +45,11 @@ export default function AdminReports() {
                 <p className="mt-1 text-xs text-muted-foreground">
                   {t('admin.reports.times', { count: report.count })} · {new Date(report.lastReported * 1000).toLocaleString()}
                 </p>
+                {report.positions.length > 0 && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t('editor.reported.at')} <span className="tabular-nums">{report.positions.map(clock).join(' · ')}</span>
+                  </p>
+                )}
               </div>
               <div className="flex gap-2">
                 <Button size="sm" onClick={() => navigate(`/admin/lyrics/${report.trackId}`)}><Pencil className="size-4" />{t('admin.reports.edit')}</Button>

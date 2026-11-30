@@ -50,3 +50,33 @@ def test_reports_from_other_singers_add_up_and_can_be_dismissed(client):
 def test_unknown_track_is_not_recorded(client):
     assert client.post("/lyrics/NOPE/report").status_code == 404
     assert lyrics_reports.listing() == []
+
+
+def test_a_report_remembers_where_in_the_song_it_was_made(client):
+    catalog.save_song({"id": "VIDEO000001", "name": "Wings", "artists": [{"name": "Elephant Gym"}]})
+    client.post("/lyrics/VIDEO000001/report", json={"position": 135.04})
+    client.post("/lyrics/VIDEO000001/report", json={"position": 136.0})    # the same stretch again: nothing new
+    client.post("/lyrics/VIDEO000001/report", json={"position": 220.5})    # another place counts
+    [row] = client.get("/admin/lyrics-reports").json()["reports"]
+    assert row["count"] == 2 and row["positions"] == [135.0, 220.5]
+
+
+def test_a_report_without_a_place_still_counts_and_a_bad_place_is_refused(client):
+    assert client.post("/lyrics/VIDEO000001/report").status_code == 200
+    assert client.post("/lyrics/VIDEO000001/report", json={"position": -5}).status_code == 422
+    [row] = lyrics_reports.listing()
+    assert row["count"] == 1 and row["positions"] == []
+
+
+def test_dismissing_forgets_the_places_too(client):
+    lyrics_reports.report("VIDEO000001", 10)
+    lyrics_reports.dismiss("VIDEO000001")
+    lyrics_reports.report("VIDEO000001")
+    assert lyrics_reports.listing()[0]["positions"] == []
+
+
+def test_only_the_latest_places_are_kept():
+    for i in range(lyrics_reports.MAX_POINTS + 5):
+        lyrics_reports.report("VIDEO000001", float(i))
+    positions = lyrics_reports.listing()[0]["positions"]
+    assert len(positions) == lyrics_reports.MAX_POINTS and positions[0] == 5.0

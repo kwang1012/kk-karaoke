@@ -20,7 +20,7 @@ type Pending = { kind: 'reprocess' | 'delete' | 'replaceLyrics'; song: AdminSong
 const COLUMNS = 'grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_4.5rem_9rem_2.5rem]';
 const hasLyrics = (s: AdminSong) => s.lyrics.synced || s.lyrics.plain;
 const FILTERS: Filter[] = ['all', 'notReady', 'noLyrics', 'noMelody', 'badTiming'];
-const EMPTY_COUNTS = { all: 0, notReady: 0, noLyrics: 0, noMelody: 0, badTiming: 0, ready: 0, attention: 0 };
+const EMPTY_COUNTS = { all: 0, notReady: 0, noLyrics: 0, noMelody: 0, badTiming: 0, ready: 0, attention: 0, delayed: 0 };
 
 /** Search and filter the shared catalog, fetching another page as the list scrolls. */
 export default function AdminSongs() {

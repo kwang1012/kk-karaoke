@@ -62,3 +62,6 @@ export function shownInfo(
     hasWords: !!origin.wordSource, wordSource: origin.wordSource ?? null, wordOrigin: null, aligned: null, audioCheck: null,
   };
 }
+
+/** A delay as the lyrics screen shows it: +0.8s (the lyrics come later), −0.3s (earlier). */
+export const signedSeconds = (seconds: number) => `${seconds > 0 ? '+' : '−'}${Math.abs(seconds).toFixed(1)}s`;

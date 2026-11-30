@@ -5,6 +5,11 @@ from pydantic import BaseModel, Field
 from models.base import CamelModel
 
 
+class ReportRequest(BaseModel):
+    # Where in the song the singer was when they reported, in seconds.
+    position: Optional[float] = Field(default=None, ge=0, le=86400)
+
+
 class ReorderRequest(BaseModel):
     oldIndex: int
     newIndex: int

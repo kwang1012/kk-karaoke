@@ -103,3 +103,13 @@ def test_endpoint_rejects_invalid_page_parameters(query):
     app = FastAPI()
     app.include_router(route.router)
     assert TestClient(app).get("/songs?" + query).status_code == 422
+
+
+def test_songs_a_singer_nudged_can_be_listed_with_their_delay(songs, monkeypatch):
+    # song001 and song002 are playable; song004 is not (no instrumental)
+    monkeypatch.setattr(admin, "track_delays", lambda: {"song001": 0.8, "song002": -0.3, "song004": 1.0})
+    page = admin.song_page(limit=50, filter="delayed")
+    assert [(s["id"], s["lyrics"]["delay"]) for s in page["songs"]] == [("song002", -0.3), ("song001", 0.8)]
+    assert page["counts"]["delayed"] == 2 and page["total"] == 2
+    listed = {s["id"]: s["lyrics"]["delay"] for s in admin.song_page(limit=100)["songs"]}
+    assert listed["song001"] == 0.8 and listed["song003"] == 0

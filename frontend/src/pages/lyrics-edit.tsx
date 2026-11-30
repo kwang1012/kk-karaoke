@@ -14,12 +14,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import LyricsEditor from 'src/components/LyricsEditor';
 import ConfirmDialog from 'src/components/LyricsEditor/ConfirmDialog';
-import { toneClass, toneOf, type LyricsStatus } from 'src/components/LyricsEditor/info';
+import { signedSeconds, toneClass, toneOf, type LyricsStatus } from 'src/components/LyricsEditor/info';
 import LyricsEditorPlayer, { type PlayerHandle } from 'src/components/LyricsEditor/Player';
 import { useT } from 'src/i18n';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 
-type Filter = 'all' | 'attention';
+type Filter = 'all' | 'attention' | 'delayed';
+const FILTER_TO_SONGS = { all: 'ready', attention: 'attention', delayed: 'delayed' } as const;
+const FILTERS: Filter[] = ['all', 'attention', 'delayed'];
 
 const toTrack = (song: Song): Track => ({
   id: song.id,
@@ -59,7 +61,7 @@ export default function LyricsEditView() {
     return () => clearTimeout(timer);
   }, [query]);
 
-  const songQuery = useInfiniteQuery(adminSongsQuery(search, filter === 'all' ? 'ready' : 'attention'));
+  const songQuery = useInfiniteQuery(adminSongsQuery(search, FILTER_TO_SONGS[filter]));
   const pages = songQuery.data?.pages;
   const listed = useMemo(() => {
     // A song edited while scrolling can move between pages. Keep each ID once.
@@ -70,7 +72,7 @@ export default function LyricsEditView() {
   for (const song of listed) known.current[song.id] = song;
   const loaded = !songQuery.isPending;
   const total = pages?.[0]?.total ?? 0;
-  const attentionCount = pages?.[0]?.counts.attention;
+  const counts = pages?.[0]?.counts;
 
   const loadStatuses = useCallback(() => {
     void client.invalidateQueries({ queryKey: ['admin-songs'] });
@@ -142,8 +144,8 @@ export default function LyricsEditView() {
               <X className="size-5" />
             </IconButton>
           </div>
-          <div className="mt-3 flex items-center gap-2" role="group">
-            {(['all', 'attention'] as Filter[]).map((f) => (
+          <div className="mt-3 flex flex-wrap items-center gap-2" role="group">
+            {FILTERS.map((f) => (
               <button
                 key={f}
                 aria-pressed={filter === f}
@@ -153,7 +155,7 @@ export default function LyricsEditView() {
                   filter === f ? 'border-primary bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-accent'
                 )}
               >
-                {f === 'all' ? t('editor.filter.all') : `${t('editor.filter.attention')} · ${attentionCount ?? '…'}`}
+                {f === 'all' ? t('editor.filter.all') : `${t(f === 'attention' ? 'editor.filter.attention' : 'editor.filter.delayed')} · ${counts?.[f] ?? '…'}`}
               </button>
             ))}
             <span className="ml-auto text-xs text-muted-foreground">{loaded ? t('editor.songs', { count: total }) : t('player.loading')}</span>
@@ -201,6 +203,11 @@ export default function LyricsEditView() {
                     <span className="block truncate">{item.name ?? t('admin.unknown')}</span>
                     <span className="block truncate text-sm text-muted-foreground">{item.artists.join(', ')}</span>
                   </span>
+                  {item.lyrics.delay !== 0 && (
+                    <span title={t('editor.delay.badge', { delay: signedSeconds(item.lyrics.delay) })} className="ml-auto shrink-0 rounded-full border px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
+                      {signedSeconds(item.lyrics.delay)}
+                    </span>
+                  )}
                 </button>
               );
             }}
@@ -214,6 +221,7 @@ export default function LyricsEditView() {
           playing={playing}
           playerRef={playerRef}
           onDirtyChange={setDirty}
+          delay={openSong?.lyrics.delay ?? 0}
           onChanged={loadStatuses}
         />}
         {resolving || !loaded ? <LoadingSkeleton className="flex items-center gap-4 py-3">

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from auth import require_host
 from models.track import LyricsDelay
-from models.requests import AlignRequest, UpdateLyricsRequest
+from models.requests import AlignRequest, ReportRequest, UpdateLyricsRequest
 from managers import r2
 from services import library, lyrics_reports
 from services.lyrics_sources import find_lyrics, parse_lrc, details_for_line, format_lrc, normalize_vocal_markers, is_guess, lyrics_summary, read_meta, set_aligned, words_for_line, write_meta
@@ -304,16 +304,23 @@ def get_lyrics(
         return JSONResponse(status_code=404, content={"error": "Lyrics not found"})
 
 
+REPORT_STRETCH_S = 15
+
+
 @router.post("/{track_id}/report")
-def report_lyrics(track_id: str, request: Request):
-    """A singer says these lyrics look wrong: the admin's report list shows the song. Guests can report too."""
+def report_lyrics(track_id: str, request: Request, data: ReportRequest | None = None):
+    """A singer says these lyrics look wrong: the admin's report list shows the song, and where in it they were
+    (`position`, seconds) when they said so. Guests can report too."""
     if library.load_track(track_id) is None:
         return JSONResponse(status_code=404, content={"error": "Unknown track"})
-    # One report per connection per song per day, so pressing the button again changes nothing.
+    # One report per connection per song per stretch of the song per day, so pressing the button again at the same
+    # moment changes nothing, while a different place in the song is another report.
+    position = data.position if data else None
     address = request.client.host if request.client else "unknown"
-    key = "lyrics_report:" + hashlib.sha256(f"{address}:{track_id}".encode()).hexdigest()
+    stretch = "" if position is None else int(position // REPORT_STRETCH_S)
+    key = "lyrics_report:" + hashlib.sha256(f"{address}:{track_id}:{stretch}".encode()).hexdigest()
     if get_redis().set(key, 1, nx=True, ex=86400):
-        lyrics_reports.report(track_id)
+        lyrics_reports.report(track_id, position)
     return JSONResponse(content={"reported": True})
 
 

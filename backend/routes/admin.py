@@ -14,7 +14,7 @@ router = APIRouter()
 
 @router.get("/songs")
 def songs(limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=2048),
-          q: str = Query("", max_length=200), filter: Literal["all", "notReady", "noLyrics", "noMelody", "badTiming", "ready", "attention"] = "all"):
+          q: str = Query("", max_length=200), filter: Literal["all", "notReady", "noLyrics", "noMelody", "badTiming", "ready", "attention", "delayed"] = "all"):
     try:
         return admin.song_page(limit, cursor, q, filter)
     except ValueError as exc:

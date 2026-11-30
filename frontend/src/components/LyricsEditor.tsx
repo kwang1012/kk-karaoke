@@ -1,8 +1,9 @@
 import CopyText from 'src/components/CopyText';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { admin } from 'src/apis/admin';
 import { editorLyricsQuery, lyricsInfoQuery, invalidateEditorLyrics } from 'src/apis/lyrics';
 import {
-  ArrowDownUp, ClipboardPaste, Users, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Search, Undo2,
+  ArrowDownUp, ClipboardPaste, Users, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Search, Timer, Undo2,
 } from 'lucide-react';
 import * as OpenCC from 'opencc-js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -15,7 +16,7 @@ import FindBar, { findShortcut } from 'src/components/LyricsEditor/FindBar';
 import {
   DEFAULT_FIND, compile, findMatches, groupByRow, matchAtOrAfter, replaceAll, replaceOne, replacementFor, type FindOptions,
 } from 'src/components/LyricsEditor/search';
-import { shownInfo, type LyricsInfo } from 'src/components/LyricsEditor/info';
+import { shownInfo, signedSeconds, type LyricsInfo } from 'src/components/LyricsEditor/info';
 import LineRow, { type RowActions } from 'src/components/LyricsEditor/LineRow';
 import {
   activeIndex, activeWord, alignmentSignature, formatLrc, insertAfter, mapText, newRow, nextWord, nudge, parseLrc, problems, removeAt, setText, splitWords, stampWord,
@@ -23,6 +24,7 @@ import {
 } from 'src/components/LyricsEditor/model';
 import type { PlayerHandle } from 'src/components/LyricsEditor/Player';
 import Provenance from 'src/components/LyricsEditor/Provenance';
+import ReportBanner from 'src/components/LyricsEditor/ReportBanner';
 import Shortcuts from 'src/components/LyricsEditor/Shortcuts';
 import { useRowHistory } from 'src/components/LyricsEditor/useRowHistory';
 import { Button, IconButton } from 'src/components/ui/button';
@@ -49,18 +51,31 @@ const GIVE_UP_AFTER_MS = 10 * 60_000;
 const TAP_LATENCY_S = 0.1;
 
 export default function LyricsEditor({
-  track, progress = 0, playing = false, playerRef, onDirtyChange, onChanged,
+  track, progress = 0, playing = false, playerRef, onDirtyChange, delay: delayProp = 0, onChanged,
 }: {
   track: Track;
   progress?: number;
   playing?: boolean;
   playerRef?: React.RefObject<PlayerHandle | null>;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Seconds singers hold this song's lyrics back on the lyrics screen (negative: show them early). */
+  delay?: number;
   /** The lyrics were saved or searched again: anything showing their status should look again. */
   onChanged?: () => void;
 }) {
   const t = useT();
   const client = useQueryClient();
+  // Whether singers flagged these lyrics: the same list the Reports page and its badge use.
+  const reports = useQuery({
+    queryKey: ['lyrics-reports'],
+    queryFn: ({ signal }) => admin.lyricsReports(signal),
+    staleTime: 60 * 1000, retry: false,
+  });
+  const report = reports.data?.find((r) => r.trackId === track.id);
+  const resolve = useMutation({
+    mutationFn: () => admin.dismissLyricsReport(track.id),
+    onSettled: () => client.invalidateQueries({ queryKey: ['lyrics-reports'] }),
+  });
   const loadVersion = useRef(0);
   const { rows, commit, undo, redo, reset, canUndo, canRedo } = useRowHistory([]);
   const [headers, setHeaders] = useState<string[]>([]);
@@ -101,6 +116,10 @@ export default function LyricsEditor({
       localStorage.setItem('lyricsEditor.singers', showSinger ? '0' : '1');
     } catch { /* the choice just is not remembered */ }
   };
+  // The delay singers set for the song. Applying it moves every line; saving then resets it, so it is not counted twice.
+  const [delay, setDelay] = useState(delayProp);
+  useEffect(() => setDelay(delayProp), [delayProp, track.id]);
+  const [appliedFrom, setAppliedFrom] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   // The sheet in the editor was picked from the candidates list: a save records where it came from.
@@ -155,6 +174,7 @@ export default function LyricsEditor({
     setAlignKnown(tracked);
     setAlignScore(loaded?.aligned?.score ?? null);
     setOrigin(null);
+    setAppliedFrom(null);
     setBaselineSig(alignmentSignature(initial));
     setHeaders(parsed.headers);
     setBaseline(formatLrc(initial, parsed.headers));
@@ -186,6 +206,8 @@ export default function LyricsEditor({
   const current = view === 'raw' ? parseLrc(rawText) : { rows, headers };
   const serialized = view === 'raw' ? rawText : formatLrc(rows, headers);
   const dirty = !loading && (serialized !== baseline || (view === 'lines' && alignmentSignature(rows) !== baselineSig));
+  // Applied, and not undone since: what is shown still has the delay in it.
+  const delayApplied = appliedFrom !== null && serialized !== appliedFrom;
   const issues = useMemo(() => problems(current.rows), [current.rows]);
   const active = useMemo(() => activeIndex(rows, progress), [rows, progress]);
   const untimedOnly = rows.length > 0 && rows.every((r) => r.time === null);
@@ -424,6 +446,16 @@ export default function LyricsEditor({
       await api.post(`/lyrics/${track.id}/update`, { content, ...(lines ? { lines } : {}), ...(aligned ? { aligned } : {}), ...(origin ? { origin } : {}) });
       await invalidateEditorLyrics(client, track.id);
       setOrigin(null);
+      let delayLeft = false;
+      if (delayApplied) {
+        try {
+          await api.post('lyrics/delay', { id: track.id, delay: 0 });
+          setDelay(0);
+        } catch {
+          delayLeft = true;
+        }
+        setAppliedFrom(null);
+      }
       const sorted = parseLrc(content);
       const restored = lines ? attachSaved(sorted.rows, lines) : sorted.rows;
       reset(restored);
@@ -431,7 +463,7 @@ export default function LyricsEditor({
       setHeaders(sorted.headers);
       setBaseline(formatLrc(sorted.rows, sorted.headers));
       setRawText(content);
-      say('ok', t('editor.saved'));
+      say(delayLeft ? 'warn' : 'ok', delayLeft ? t('editor.delay.resetFailed') : t('editor.saved'));
       onChanged?.();
       const version = loadVersion.current;
       client.fetchQuery(lyricsInfoQuery(track.id)).then((details) => {
@@ -444,7 +476,21 @@ export default function LyricsEditor({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [view, rawText, headers, track.id, reset, say, t, onChanged, alignKnown, alignScore, origin, client]);
+  }, [view, rawText, headers, track.id, reset, say, t, onChanged, alignKnown, alignScore, origin, client, delayApplied]);
+
+  const applyDelay = async () => {
+    let amount = delay;
+    try {
+      // what singers have set by now, not what the list showed when it loaded
+      const { data } = await api.get(`/lyrics/${track.id}`);
+      amount = Number(data.delay) || 0;
+    } catch { /* the one the list showed */ }
+    setDelay(amount);
+    if (Math.abs(amount) < 0.05) return say('warn', t('editor.delay.none'));
+    setAppliedFrom(formatLrc(rowsRef.current, headers));
+    commit((r) => shiftAll(r, amount));
+    say('ok', t('editor.delay.applied', { delay: signedSeconds(amount) }));
+  };
 
   const revert = () => {
     load(); // what was last loaded or saved, including its alignment
@@ -663,6 +709,18 @@ export default function LyricsEditor({
       </div>
 
       {info && <Provenance info={shownInfo(info, origin)} untimedOnly={untimedOnly} />}
+      {report && (
+        <ReportBanner
+          report={report}
+          resolving={resolve.isPending}
+          onSeek={(time) => {
+            // a little lead-in, to hear the line before the one that is off
+            playerRef?.current?.seek(Math.max(0, time - 3));
+            playerRef?.current?.play();
+          }}
+          onResolve={() => resolve.mutate()}
+        />
+      )}
       {note && <p role="status" className={cn('text-sm', noteTone[note.kind])}>{note.text}</p>}
       {untimedOnly && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">{t('editor.untimedBanner')}</p>}
 
@@ -691,6 +749,15 @@ export default function LyricsEditor({
                 {t('common.apply')}
               </Button>
             </div>
+            {Math.abs(delay) >= 0.05 && (delayApplied ? (
+              <span className="text-sm text-amber-600 dark:text-amber-400">{t('editor.delay.pending')}</span>
+            ) : (
+              <Tooltip title={t('editor.delay.tip')} side="bottom">
+                <Button variant="outline" size="sm" disabled={rows.length === 0} onClick={applyDelay}>
+                  <Timer /> {t('editor.delay.apply', { delay: signedSeconds(delay) })}
+                </Button>
+              </Tooltip>
+            ))}
             <Button variant="outline" size="sm" disabled={rows.length < 2} onClick={() => commit((r) => sortRows(r))}>
               <ArrowDownUp /> {t('editor.sortByTime')}
             </Button>

@@ -11,14 +11,22 @@ import { useT } from 'src/i18n';
 export default function ReportLyrics({ labeled = false }: { labeled?: boolean }) {
   const t = useT();
   const client = useQueryClient();
-  const id = usePlayer().currentTrack?.id;
+  const { currentTrack, progress } = usePlayer();
+  const id = currentTrack?.id;
   const [sent, setSent] = useState(false);
   useEffect(() => setSent(false), [id]);
+  // The thanks goes away after a moment: another spot in the song can be reported too.
+  useEffect(() => {
+    if (!sent) return;
+    const timer = setTimeout(() => setSent(false), 4000);
+    return () => clearTimeout(timer);
+  }, [sent]);
   if (!id) return null;
   const label = sent ? t('lyrics.reported') : t('lyrics.report');
   const send = () => {
     setSent(true);
-    api.post(`lyrics/${id}/report`)
+    // where in the song they are, so whoever fixes the lyrics knows where to listen
+    api.post(`lyrics/${id}/report`, progress > 0 ? { position: Math.round(progress * 10) / 10 } : undefined)
       .then(() => client.invalidateQueries({ queryKey: ['lyrics-reports'] }))
       .catch(() => setSent(false));
   };

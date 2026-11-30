@@ -148,3 +148,98 @@ def test_a_guest_may_import_only_inside_a_room_a_host_opened(monkeypatch):
     allowed = asyncio.run(imports.resolve(imports.ImportRequest(entries=entries, room_id="open-room"), None))
     host = asyncio.run(imports.resolve(imports.ImportRequest(entries=entries), {"sub": "u"}))
     assert (refused.status_code, elsewhere.status_code, allowed.status_code, host.status_code) == (401, 401, 200, 200)
+
+
+def test_length_match_uses_the_release_to_choose_between_songs_of_one_length(monkeypatch):
+    charts = _length_pool(monkeypatch, [_hit("a" * 11, "no full frontal", 211), _hit("b" * 11, "colors", 212)])
+    monkeypatch.setattr(charts, "same_cover", lambda url, track: track["name"] == "colors")
+    assert charts.resolve_by_length({"title": "顏色", "artist": "JJ Lin"}, 212, COVER)["name"] == "colors"
+
+
+def _no_map(monkeypatch):
+    saved = []
+    monkeypatch.setattr(imports.song_map, "lookup", lambda entries: [imports.song_map.UNKNOWN] * len(entries))
+    monkeypatch.setattr(imports.song_map, "save", lambda results: saved.extend(results))
+    monkeypatch.setattr(imports.catalog, "is_ready", lambda track_id: True)
+    return saved
+
+
+def test_a_recording_matched_before_is_found_by_its_isrc(monkeypatch):
+    track = {"id": "abcdefghijk", "name": "colors", "artists": []}
+    monkeypatch.setattr(imports.song_map, "lookup", lambda entries: [track])
+    monkeypatch.setattr(imports.charts, "_resolve", lambda entry: (_ for _ in ()).throw(AssertionError("searched")))
+    monkeypatch.setattr(imports.catalog, "is_ready", lambda track_id: True)
+    result = imports.match_song(MatchRequest(title="顏色", artist="Gareth.T", isrc="hk-abc-23-00001"))
+    assert result["track"] == track
+
+
+def test_another_services_title_finds_the_song_and_the_match_is_kept(monkeypatch):
+    saved = _no_map(monkeypatch)
+    track = {"id": "abcdefghijk", "name": "colors", "artists": [{"id": "C", "name": "Gareth.T"}], "duration_ms": 212000}
+    monkeypatch.setattr(imports.charts, "_artist_ids", lambda artist: {"C"})
+    monkeypatch.setattr(imports.isrc, "others", lambda code: iter([{"titles": ["colors"], "artist": "Gareth.T", "seconds": 212}]))
+    monkeypatch.setattr(imports.charts, "_resolve", lambda entry: track if entry["title"] == "colors" else None)
+    result = imports.match_song(MatchRequest(title="顏色", artist="Gareth.T", isrc="HKABC2300001", duration=212.4))
+    assert result["track"] == track
+    assert saved and saved[0][0]["source"] == "isrc" and saved[0][0]["source_id"] == "HKABC2300001" and saved[0][1] == track
+
+
+def test_a_bad_isrc_is_ignored(monkeypatch):
+    _no_map(monkeypatch)
+    monkeypatch.setattr(imports.charts, "_resolve", lambda entry: None)
+    monkeypatch.setattr(imports.isrc, "others", lambda code: (_ for _ in ()).throw(AssertionError("asked")))
+    assert imports.match_song(MatchRequest(title="x", isrc="not a code"))["track"] is None
+
+
+def test_a_guess_is_not_kept_under_the_isrc(monkeypatch):
+    saved = _no_map(monkeypatch)
+    monkeypatch.setattr(imports.charts, "_artist_ids", lambda artist: {"C"})
+    monkeypatch.setattr(imports.charts, "same_cover", lambda url, track: False)
+    track = {"id": "abcdefghijk", "name": "Other Name", "artists": [{"id": "C", "name": "Gareth.T"}], "duration_ms": 212000}
+    monkeypatch.setattr(imports.charts, "_resolve", lambda entry: track)
+    # right artist and length, but nothing says it is the same song: returned, not remembered
+    assert imports.match_song(MatchRequest(title="顏色", artist="Gareth.T", isrc="HKABC2300001", duration=212))["track"] == track
+    assert not saved
+    # the wrong length is not remembered either
+    track["name"] = "顏色"
+    assert imports.match_song(MatchRequest(title="顏色", artist="Gareth.T", isrc="HKABC2300001", duration=230))["track"] == track
+    assert not saved
+
+
+def test_a_kept_answer_of_the_wrong_length_is_not_trusted(monkeypatch):
+    kept = {"id": "abcdefghijk", "name": "Live", "artists": [], "duration_ms": 300000}
+    fresh = {"id": "bbbbbbbbbbb", "name": "colors", "artists": [], "duration_ms": 212000}
+    monkeypatch.setattr(imports.song_map, "lookup", lambda entries: [kept])
+    monkeypatch.setattr(imports.song_map, "save", lambda results: None)
+    monkeypatch.setattr(imports.charts, "_resolve", lambda entry: fresh)
+    monkeypatch.setattr(imports.catalog, "is_ready", lambda track_id: True)
+    assert imports.match_song(MatchRequest(title="顏色", isrc="HKABC2300001", duration=212))["track"] == fresh
+
+
+def test_the_next_service_is_asked_only_when_the_first_does_not_lead_to_the_song(monkeypatch):
+    saved = _no_map(monkeypatch)
+    track = {"id": "abcdefghijk", "name": "colors", "artists": [], "duration_ms": 212000}
+    asked = []
+
+    def others(code):
+        asked.append("deezer")
+        yield {"titles": ["顏色"], "artist": "", "seconds": 0}  # the same title: no news
+        asked.append("musicbrainz")
+        yield {"titles": ["colors"], "artist": "", "seconds": 0}
+        asked.append("never")
+        yield {"titles": ["x"], "artist": "", "seconds": 0}
+
+    monkeypatch.setattr(imports.isrc, "others", others)
+    monkeypatch.setattr(imports.charts, "_resolve", lambda entry: track if entry["title"] == "colors" else None)
+    assert imports.match_song(MatchRequest(title="顏色", isrc="HKI492550203"))["track"] == track
+    assert asked == ["deezer", "musicbrainz"]
+
+
+def test_musicbrainz_answers_become_titles(monkeypatch):
+    from services import isrc as codes
+    monkeypatch.setattr(codes.catalog, "_cached", lambda key, ttl, fn: fn())
+    monkeypatch.setattr(codes, "_mb_get", lambda code: {"recordings": [
+        {"title": "顏色", "length": 211040, "artist-credit": [{"name": "Gareth.T"}]}, {"title": "顏色"}]})
+    assert codes.musicbrainz("HKI492550203") == {"titles": ["顏色"], "artist": "Gareth.T", "seconds": 211.04}
+    monkeypatch.setattr(codes, "_mb_get", lambda code: {"recordings": []})
+    assert codes.musicbrainz("HKI492550203") is None

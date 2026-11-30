@@ -126,7 +126,7 @@ export const zhTW: Record<TranslationKey, string> = {
   'status.lyrics': '尋找歌詞',
   'status.audio': '下載音訊',
   'status.separating': '分離人聲',
-  'status.finishing': '收尾中',
+  'status.finishing': '即將完成',
   'stage.lyrics': '歌詞',
   'stage.audio': '音訊',
   'stage.vocals': '人聲',

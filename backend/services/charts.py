@@ -402,12 +402,16 @@ def resolve_by_length(entry: Entry, seconds: float, cover: Optional[str] = None,
             ((abs(t["duration_ms"] / 1000 - seconds), t) for t in pool.values() if theirs(t)),
             key=lambda pair: pair[0])
         close = [pair for pair in close if pair[0] <= LENGTH_TOLERANCE_S]
-        if len(close) != 1:  # none, or two of the artist's songs are this long: cannot tell which
+        # Two of the artist's songs can be this long (a 212s song and a 211s one): the release Spotify shows tells them apart.
+        checked = len(close) > 1
+        if checked:
+            close = [pair for pair in close if same_release(pair[1], album, cover)]
+        if len(close) != 1:  # none, or still two: cannot tell which
             log.info("No length match for %r (%.1fs): %d candidates", entry["title"], seconds, len(close))
             return None
         candidate = close[0][1]
         if not catalog._playable(candidate) or _is_version(entry["title"], candidate["name"]) \
-                or not same_release(candidate, album, cover):
+                or (not checked and not same_release(candidate, album, cover)):
             log.info("Length match for %r rejected: %r", entry["title"], candidate["name"])
             return None
         log.info("Matched %r to %r by length (%.1fs)", entry["title"], candidate["name"], seconds)
@@ -418,6 +422,23 @@ def resolve_by_length(entry: Entry, seconds: float, cover: Optional[str] = None,
     if track:
         song_map.save([(entry, track)])  # the next time this song is listed, no search is needed at all
     return track
+
+
+def is_confident_match(entry: Entry, track: dict[str, Any], seconds: Optional[float], also_titled: tuple[str, ...] = ()) -> bool:
+    """Whether a match is certain enough to be kept for good under the recording's ISRC. A saved answer is trusted by every
+    later lookup, so a guess must not become one: the same length (YouTube Music rounds to seconds), the artist's own
+    recording, and the same song by title (or by a title another service gives the same ISRC) or the same release."""
+    if not seconds or not track.get("duration_ms") or abs(track["duration_ms"] / 1000 - seconds) > LENGTH_TOLERANCE_S:
+        return False
+    names = [a["name"] for a in track.get("artists", []) if a.get("name")]
+    artist = entry.get("artist", "")
+    ids = {a.get("id") for a in track.get("artists", []) if a.get("id")}
+    if artist and not (_artist_matches(artist, names) or ids & _artist_ids(artist.split(",")[0].strip())):
+        return False
+    name = _norm(track.get("name", ""))
+    if name and any(_norm(title) == name for title in (entry.get("title", ""), *also_titled)):
+        return True
+    return same_release(track, entry.get("album"), entry.get("cover"))
 
 
 def chart_tracks(chart_id: str):

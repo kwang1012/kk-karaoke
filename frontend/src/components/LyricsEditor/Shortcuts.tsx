@@ -15,6 +15,8 @@ const SHORTCUTS: { keys: string[]; label: TranslationKey }[] = [
   { keys: ['[', ']'], label: 'editor.help.nudge' },
   { keys: ['Delete'], label: 'editor.help.delete' },
   { keys: [`${MOD} Z`, `⇧ ${MOD} Z`], label: 'editor.help.undo' },
+  { keys: [`${MOD} F`], label: 'editor.help.find' },
+  { keys: [isMac ? `⇧ ${MOD} H` : `${MOD} H`], label: 'editor.help.findReplace' },
   { keys: [`${MOD} S`], label: 'editor.help.save' },
 ];
 

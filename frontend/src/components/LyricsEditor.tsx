@@ -2,7 +2,7 @@ import CopyText from 'src/components/CopyText';
 import { useQueryClient } from '@tanstack/react-query';
 import { editorLyricsQuery, lyricsInfoQuery, invalidateEditorLyrics } from 'src/apis/lyrics';
 import {
-  ArrowDownUp, ClipboardPaste, Users, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Undo2,
+  ArrowDownUp, ClipboardPaste, Users, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Search, Undo2,
 } from 'lucide-react';
 import * as OpenCC from 'opencc-js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,6 +11,10 @@ import { alignedPayload, applyProposal, attachSaved, richPayload, type Proposal 
 import CandidatesDialog from 'src/components/LyricsEditor/CandidatesDialog';
 import { originOf, type Candidate } from 'src/components/LyricsEditor/candidates';
 import ConfirmDialog from 'src/components/LyricsEditor/ConfirmDialog';
+import FindBar, { findShortcut } from 'src/components/LyricsEditor/FindBar';
+import {
+  DEFAULT_FIND, compile, findMatches, groupByRow, matchAtOrAfter, replaceAll, replaceOne, replacementFor, type FindOptions,
+} from 'src/components/LyricsEditor/search';
 import { shownInfo, type LyricsInfo } from 'src/components/LyricsEditor/info';
 import LineRow, { type RowActions } from 'src/components/LyricsEditor/LineRow';
 import {
@@ -193,6 +197,91 @@ export default function LyricsEditor({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
+
+  // ---- find and replace ---------------------------------------------------------------
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [showReplace, setShowReplace] = useState(false);
+  const [query, setQuery] = useState('');
+  const [replacement, setReplacement] = useState('');
+  const [findOptions, setFindOptions] = useState<FindOptions>(DEFAULT_FIND);
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const findRef = useRef<HTMLInputElement | null>(null);
+  const replaceRef = useRef<HTMLInputElement | null>(null);
+  const finding = findOpen && view === 'lines' && !loading && rows.length > 0;
+  const compiled = useMemo(() => compile(query, findOptions), [query, findOptions]);
+  const findError = compiled && 'error' in compiled ? compiled.error : null;
+  const matches = useMemo(() => (finding ? findMatches(rows, query, findOptions) : []), [finding, rows, query, findOptions]);
+  const currentMatchIdx = matches.length ? Math.min(currentIdx, matches.length - 1) : -1;
+  const foundByRow = useMemo(() => groupByRow(matches, currentMatchIdx), [matches, currentMatchIdx]);
+
+  // A new search starts from the selected line.
+  useEffect(() => {
+    setCurrentIdx(Math.max(0, matchAtOrAfter(matches, selectedRef.current, 0)));
+  }, [query, findOptions]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The current match is brought into view and its line selected, while the caret stays in the search.
+  const currentMatch = matches[currentMatchIdx];
+  useEffect(() => {
+    if (!currentMatch) return;
+    setSelected(currentMatch.row);
+    const id = rowsRef.current[currentMatch.row]?.id;
+    if (id !== undefined) rowEls.current.get(id)?.scrollIntoView({ block: 'nearest' });
+  }, [currentMatch?.row, currentMatch?.start, currentMatch?.end]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openFind = (replace: boolean) => {
+    if (view !== 'lines' || loading || rowsRef.current.length === 0) return;
+    // what is selected becomes the search, as in an editor
+    const field = document.activeElement;
+    const picked = field instanceof HTMLInputElement && field.selectionStart !== field.selectionEnd && !field.closest('[role="search"]')
+      ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
+      : '';
+    if (picked.trim()) setQuery(picked);
+    setFindOpen(true);
+    if (replace) setShowReplace(true);
+    setTimeout(() => {
+      findRef.current?.focus();
+      findRef.current?.select();
+    }, 0);
+  };
+  const openFindRef = useRef(openFind);
+  openFindRef.current = openFind;
+  const closeFind = () => {
+    setFindOpen(false);
+    listRef.current?.focus({ preventScroll: true });
+  };
+
+  useEffect(() => {
+    const onFind = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+      const asked = findShortcut(e);
+      if (!asked) return;
+      e.preventDefault();
+      openFindRef.current(asked === 'replace');
+    };
+    window.addEventListener('keydown', onFind);
+    return () => window.removeEventListener('keydown', onFind);
+  }, []);
+
+  const step = (by: 1 | -1) => {
+    if (matches.length === 0) return;
+    setCurrentIdx(currentMatchIdx < 0 ? 0 : (currentMatchIdx + by + matches.length) % matches.length);
+  };
+  const replaceCurrent = () => {
+    const m = matches[currentMatchIdx];
+    if (!m) return;
+    const next = replaceOne(rowsRef.current, m, replacement, findOptions);
+    commit(next);
+    // on to the match after the one just replaced (even when the replacement itself matches)
+    const after = findMatches(next, query, findOptions);
+    setCurrentIdx(Math.max(0, matchAtOrAfter(after, m.row, m.start + replacementFor(m, replacement, findOptions).length)));
+  };
+  const replaceEvery = () => {
+    if (matches.length === 0) return;
+    commit(replaceAll(rowsRef.current, matches, replacement, findOptions));
+    say('ok', t('editor.find.replaced', { count: matches.length }));
+  };
+
 
   // Follow the song: keep the line being sung in view.
   useEffect(() => {
@@ -612,6 +701,7 @@ export default function LyricsEditor({
         )}
         <div className="ml-auto flex items-center gap-1">
           {issues.untimed > 0 && <span className="mr-2 text-sm text-amber-600 dark:text-amber-400">{t('editor.needsTime', { count: issues.untimed })}</span>}
+          {view === 'lines' && tool(t('editor.find'), () => (findOpen ? closeFind() : openFind(false)), <Search className="size-5" />, { pressed: findOpen, disabled: loading || rows.length === 0 })}
           {view === 'lines' && tool(t('editor.undo'), undo, <Undo2 className="size-5" />, { disabled: !canUndo })}
           {view === 'lines' && tool(t('editor.redo'), redo, <Redo2 className="size-5" />, { disabled: !canRedo })}
           {view === 'lines' && tool(t('editor.singerParts'), toggleSinger, <Users className="size-5" />, { pressed: showSinger })}
@@ -619,6 +709,30 @@ export default function LyricsEditor({
           <Shortcuts />
         </div>
       </div>
+
+      {finding && (
+        <FindBar
+          query={query}
+          replacement={replacement}
+          options={findOptions}
+          showReplace={showReplace}
+          count={matches.length}
+          current={currentMatchIdx}
+          error={findError}
+          findRef={findRef}
+          replaceRef={replaceRef}
+          onQuery={setQuery}
+          onReplacement={setReplacement}
+          onOptions={setFindOptions}
+          onToggleReplace={() => setShowReplace((v) => !v)}
+          onNext={() => step(1)}
+          onPrev={() => step(-1)}
+          onReplace={replaceCurrent}
+          onReplaceAll={replaceEvery}
+          onClose={closeFind}
+          onOpen={openFind}
+        />
+      )}
 
       <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-background">
         {loading ? (
@@ -649,7 +763,7 @@ export default function LyricsEditor({
             onMouseDown={() => listRef.current?.focus({ preventScroll: true })}
           >
             {rows.map((row, i) => (
-              <LineRow key={row.id} showSinger={showSinger} row={row} index={i} active={i === active} activeWord={i === active ? activeWord(row, progress) : undefined} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
+              <LineRow key={row.id} showSinger={showSinger} row={row} index={i} active={i === active} activeWord={i === active ? activeWord(row, progress) : undefined} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} found={foundByRow.get(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
             ))}
             <div className="p-2">
               <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => actions.insertBelow(rows.length - 1)}>

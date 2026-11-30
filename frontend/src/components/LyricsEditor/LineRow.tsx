@@ -6,6 +6,7 @@ import { Tooltip } from 'src/components/ui/tooltip';
 import { cn } from 'src/lib/utils';
 import { useT } from 'src/i18n';
 import { formatTime, parseTime, splitWords, type AlignedWord, type Row } from './model';
+import type { RowFind } from './search';
 
 export type RowActions = {
   setSinger: (index: number, singer: LyricSinger | null) => void;
@@ -29,13 +30,36 @@ export type RowActions = {
   register: (id: number, el: HTMLDivElement | null) => void;
 };
 
+type Mark = { from: number; to: number; current: boolean };
+
+/** The text laid over a box with the found stretches tinted, so a match shows where it is inside the word. */
+function Marks({ text, marks }: { text: string; marks: Mark[] }) {
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  [...marks].sort((a, b) => a.from - b.from).forEach((m, i) => {
+    if (m.from > at) parts.push(text.slice(at, m.from));
+    parts.push(
+      <mark key={i} className={cn('rounded-sm text-transparent', m.current ? 'bg-orange-400/70 outline outline-1 outline-orange-500' : 'bg-yellow-300/50')}>
+        {text.slice(m.from, m.to)}
+      </mark>
+    );
+    at = m.to;
+  });
+  parts.push(text.slice(at));
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre rounded-md border border-transparent px-1.5 text-base text-transparent">
+      <span>{parts}</span>
+    </span>
+  );
+}
+
 const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
-type Props = { singers: LyricSinger[]; showSinger: boolean; row: Row; index: number; active: boolean; /** the word being sung now, in this row's words */ activeWord?: number; selected: boolean; outOfOrder: boolean; actions: RowActions };
+type Props = { singers: LyricSinger[]; showSinger: boolean; row: Row; index: number; active: boolean; /** the word being sung now, in this row's words */ activeWord?: number; selected: boolean; outOfOrder: boolean; /** where a search found something in this line */ found?: RowFind; actions: RowActions };
 
 /** One word of a line in its own box: Enter or leaving the box applies the edit, Escape drops it. */
-function BoxInput({ value, label, wordId, timed, sung, rowId, placeholder, className, onCommit, onPaste, onEnter, onStamp, onFocus }: {
-  value: string; label: string; wordId?: string; timed?: boolean; sung?: boolean; rowId?: number; placeholder?: string; className?: string;
+function BoxInput({ value, label, wordId, timed, sung, marks, rowId, placeholder, className, onCommit, onPaste, onEnter, onStamp, onFocus }: {
+  value: string; label: string; wordId?: string; timed?: boolean; sung?: boolean; /** stretches of the text a search found */ marks?: Mark[]; rowId?: number; placeholder?: string; className?: string;
   onCommit: (text: string) => void; onPaste: (e: React.ClipboardEvent<HTMLInputElement>) => void; onEnter: () => void; onStamp: () => void; onFocus?: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -43,7 +67,7 @@ function BoxInput({ value, label, wordId, timed, sung, rowId, placeholder, class
     if (draft !== null) onCommit(draft);
     setDraft(null);
   };
-  return (
+  const input = (
     <input
       value={draft ?? value}
       placeholder={placeholder}
@@ -75,10 +99,18 @@ function BoxInput({ value, label, wordId, timed, sung, rowId, placeholder, class
       )}
     />
   );
+  // A word's box is always wrapped, so a search starting or ending does not rebuild it (and drop the caret).
+  if (wordId === undefined) return input;
+  return (
+    <span className="relative inline-flex">
+      {input}
+      {marks && marks.length > 0 && draft === null && <Marks text={value} marks={marks} />}
+    </span>
+  );
 }
 
 /** One lyric line: its time, its words, and what can be done to it. */
-function LineRow({ row, index, active, activeWord, selected, outOfOrder, actions, singers, showSinger }: Props) {
+function LineRow({ row, index, active, activeWord, selected, outOfOrder, found, actions, singers, showSinger }: Props) {
   const t = useT();
   // While the time is being typed it is text; it becomes a time when the field is left.
   const [draft, setDraft] = useState<string | null>(null);
@@ -88,6 +120,19 @@ function LineRow({ row, index, active, activeWord, selected, outOfOrder, actions
     ? row.words.map((w, k) => ({ text: w.text.trim(), k })).filter((b) => b.text)
     : splitWords(row.text).map((text) => ({ text: text.trim(), k: undefined as number | undefined }));
   const tokens = splitWords(row.text);
+  // Where each box's text sits in the line, to tint what a search found inside it.
+  let searched = 0;
+  const boxAt = boxes.map((b) => {
+    const at = row.text.indexOf(b.text, searched);
+    if (at >= 0) searched = at + b.text.length;
+    return at;
+  });
+  const marksFor = (n: number): Mark[] | undefined => {
+    const at = boxAt[n];
+    if (!found || at < 0) return undefined;
+    const to = at + boxes[n].text.length;
+    return found.ranges.flatMap((r, i) => (r.end > at && r.start < to ? [{ from: Math.max(r.start, at) - at, to: Math.min(r.end, to) - at, current: i === found.current }] : []));
+  };
 
   const editBox = (n: number, text: string) => {
     const box = boxes[n];
@@ -193,6 +238,7 @@ function LineRow({ row, index, active, activeWord, selected, outOfOrder, actions
             wordId={`${row.id}:${n}`}
             timed={b.k !== undefined}
             sung={b.k !== undefined && b.k === activeWord}
+            marks={marksFor(n)}
             onCommit={(text) => editBox(n, text)}
             onPaste={(e) => onPasteIn(e, tokens.slice(0, n).join('').length)}
             onEnter={() => actions.stampWord(index, n)}

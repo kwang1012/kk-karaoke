@@ -550,9 +550,11 @@ def find_candidates(track_id: str) -> list:
     who = _identify(track)
     names = [a.name for a in track.artists if a.name] or ([who.artist] if who.artist else [])
     vocals = r2.local("vocal", track.id)
+    task_id = current_task.request.id if current_task else None
     return candidates.gather(who.title, names, who.duration_s, who.recording,
                              vocal_path=str(vocals) if vocals.exists() else None,
-                             album=track.album.get("name") if track.album else None)
+                             album=track.album.get("name") if track.album else None,
+                             on_partial=lambda rows: worker_status.publish_partial(task_id, rows))
 
 
 @celery.task(name="align_lyrics")

@@ -313,6 +313,7 @@ export const zhTW: Record<TranslationKey, string> = {
   'editor.chooseTip': '查看為這首歌找到的所有歌詞，自行挑選。',
   'editor.candidates.title': '為這首歌找到的歌詞',
   'editor.candidates.searching': '正在搜尋 YouTube Music、LRCLib 與網易雲音樂…',
+  'editor.candidates.searchingMore': '仍在搜尋更多…',
   'editor.candidates.slow': '仍在搜尋。逐一對照人聲需要一點時間。',
   'editor.candidates.stuck': '背景工作程式沒有回應，它有在執行嗎？',
   'editor.candidates.none': '找不到符合這首歌的歌詞。請改用貼上歌詞。',

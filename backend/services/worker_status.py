@@ -232,3 +232,25 @@ def processing_ids() -> set[str]:
     snap = snapshot()
     return {t["track_id"] for t in snap["active"] + snap["reserved"] + snap["queued"]
             if t.get("name") == "process_request" and t.get("track_id")}
+
+
+PARTIAL_PREFIX = "lyrics:partial:"
+PARTIAL_TTL = 900
+
+
+def publish_partial(task_id: str | None, rows: list) -> None:
+    """What a long search has found so far, for the page that is polling for it. Never lets a task fail."""
+    if not task_id:
+        return
+    try:
+        broker.set(PARTIAL_PREFIX + task_id, json.dumps(rows, ensure_ascii=False), ex=PARTIAL_TTL)
+    except (redis.RedisError, TypeError, ValueError):
+        pass
+
+
+def read_partial(task_id: str) -> list | None:
+    try:
+        raw = broker.get(PARTIAL_PREFIX + task_id)
+        return json.loads(raw) if raw else None
+    except (redis.RedisError, ValueError):
+        return None

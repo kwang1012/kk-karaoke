@@ -8,7 +8,7 @@ import { api } from 'src/utils/api';
 import { errorText } from 'src/utils/errors';
 import { isTimed, lengthLabel, previewLines, type Candidate } from './candidates';
 
-const POLL_MS = 1500;
+const POLL_MS = 1000;
 const SLOW_AFTER_MS = 25_000;
 const STUCK_AFTER_MS = 90_000;
 const GIVE_UP_AFTER_MS = 5 * 60_000;
@@ -56,6 +56,11 @@ export default function CandidatesDialog({
               setStatus(null);
               return;
             }
+            if (body.partial) {
+              // sheets are listed as the sources answer: the search is still going on behind them
+              setFound(body.partial);
+              if (body.partial.length > 0) setStatus({ kind: 'info', text: t('editor.candidates.searchingMore') });
+            }
             if (body.state === 'failed') {
               stop();
               setStatus({ kind: 'error', text: t('editor.candidates.failed', { error: body.error }) });
@@ -100,7 +105,7 @@ export default function CandidatesDialog({
               {status.text}
             </p>
           )}
-          {found && found.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{t('editor.candidates.none')}</p>}
+          {found && found.length === 0 && !status && <p className="py-6 text-center text-sm text-muted-foreground">{t('editor.candidates.none')}</p>}
           <ul className="max-h-[60vh] space-y-2 overflow-y-auto pr-1 [scrollbar-width:thin]">
             {found?.map((c) => (
               <li key={c.id} data-candidate={c.id} className="rounded-xl border p-3">

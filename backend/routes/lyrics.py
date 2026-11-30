@@ -103,8 +103,18 @@ def align_status(task_id: str):
 
 @router.get("/candidates/{task_id}")
 def candidates_status(task_id: str):
-    """A finished search's result is the list of candidates, best fit first."""
-    return _task_status(task_id)
+    """A finished search's result is the list of candidates, best fit first. While it runs, `partial` holds the
+    sheets found so far in the same shape, so the page can show them without waiting for the slower sources."""
+    import json
+    from services import worker_status
+
+    response = _task_status(task_id)
+    body = json.loads(response.body)
+    if body.get("state") in ("pending", "running"):
+        partial = worker_status.read_partial(task_id)
+        if partial is not None:
+            body["partial"] = partial
+    return JSONResponse(content=body)
 
 
 @router.get("/{track_id}/info")

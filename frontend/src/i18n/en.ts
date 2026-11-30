@@ -323,6 +323,7 @@ export const en = {
   'editor.chooseTip': 'See every lyric sheet found for this song and pick the one you want.',
   'editor.candidates.title': 'Lyrics found for this song',
   'editor.candidates.searching': 'Searching YouTube Music, LRCLib and NetEase…',
+  'editor.candidates.searchingMore': 'Still searching for more…',
   'editor.candidates.slow': 'Still searching. Checking each against the vocals takes a moment.',
   'editor.candidates.stuck': 'No answer from the worker. Is it running?',
   'editor.candidates.none': 'Nothing that fits this song was found. Paste the lyrics instead.',

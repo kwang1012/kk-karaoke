@@ -2,7 +2,7 @@ import CopyText from 'src/components/CopyText';
 import { useQueryClient } from '@tanstack/react-query';
 import { editorLyricsQuery, lyricsInfoQuery, invalidateEditorLyrics } from 'src/apis/lyrics';
 import {
-  ArrowDownUp, AudioLines, ClipboardPaste, Users, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Undo2,
+  ArrowDownUp, ClipboardPaste, Users, ListMusic, Languages, Loader2, LocateFixed, Minus, Plus, Redo2, RefreshCw, Undo2,
 } from 'lucide-react';
 import * as OpenCC from 'opencc-js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -41,9 +41,6 @@ const POLL_MS = 1500;
 const SLOW_AFTER_MS = 30_000;
 const STUCK_AFTER_MS = 120_000;
 const GIVE_UP_AFTER_MS = 10 * 60_000;
-// Aligning listens to the whole song the first time, which takes longer than a search.
-const ALIGN_SLOW_AFTER_MS = 30_000;
-const ALIGN_STUCK_AFTER_MS = 150_000;
 // Timing a word: a press lands this long after the word was sung.
 const TAP_LATENCY_S = 0.1;
 
@@ -444,53 +441,7 @@ export default function LyricsEditor({
     say('warn', t('editor.candidates.chosen', { count: c.lines, source: t(`editor.source.${c.source}` as TranslationKey) }));
   };
 
-  // ---- aligning to the audio ----------------------------------------------------------
-
-  const pollAlign = useCallback(
-    (task: string) => {
-      const started = Date.now();
-      if (alignPoller.current) clearInterval(alignPoller.current);
-      alignPoller.current = setInterval(async () => {
-        const waited = Date.now() - started;
-        try {
-          const { data } = await api.get(`/lyrics/align/${task}`);
-          if (data.state === 'done') {
-            clearInterval(alignPoller.current!);
-            setAligning(false);
-            setNote(null);
-            setProposal(data.result);
-            return;
-          }
-          if (data.state === 'failed') {
-            clearInterval(alignPoller.current!);
-            setAligning(false);
-            say('error', t('editor.alignFailed', { error: String(data.error).replace(/^\w*Error: |^NothingHeard: /, '') }));
-            return;
-          }
-        } catch {
-          /* a missed poll is not a failure: try again */
-        }
-        if (waited > GIVE_UP_AFTER_MS) {
-          clearInterval(alignPoller.current!);
-          setAligning(false);
-        } else if (waited > ALIGN_STUCK_AFTER_MS) say('warn', t('editor.alignStuck'));
-        else if (waited > ALIGN_SLOW_AFTER_MS) say('warn', t('editor.alignSlow'));
-      }, POLL_MS);
-    },
-    [say, t]
-  );
-
-  const startAlign = async () => {
-    setNote(null);
-    try {
-      const lines = rowsRef.current.map((r) => ({ time: r.time, text: r.text }));
-      const { data } = await api.post(`/lyrics/${track.id}/align`, { lines });
-      setAligning(true);
-      pollAlign(data.task);
-    } catch (err) {
-      say('error', t('editor.alignFailed', { error: errorText(err) }));
-    }
-  };
+  // ---- aligning to the audio (the proposal is shown and accepted here; nothing starts one any more) ---------
 
   const acceptAlignment = () => {
     const next = proposal ? applyProposal(rowsRef.current, proposal) : null;
@@ -600,16 +551,6 @@ export default function LyricsEditor({
             <Button variant="outline" disabled={!track.id || loading || refreshing || aligning} onClick={() => setChooseOpen(true)}>
               <ListMusic />
               {t('editor.choose')}
-            </Button>
-          </Tooltip>
-          <Tooltip title={t('editor.alignTip')} side="bottom">
-            <Button
-              variant="outline"
-              disabled={!track.id || loading || refreshing || aligning || view !== 'lines' || !rows.some((r) => r.text.trim())}
-              onClick={startAlign}
-            >
-              {aligning ? <Loader2 className="animate-spin" /> : <AudioLines />}
-              {aligning ? t('editor.aligning') : t('editor.align')}
             </Button>
           </Tooltip>
           {dirty && <Button variant="outline" onClick={revert}>{t('editor.cancelChanges')}</Button>}

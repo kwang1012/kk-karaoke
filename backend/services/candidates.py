@@ -10,8 +10,9 @@ An entry is a candidate when its title fits and either its artist fits or its le
 same. How good a fit it is comes from its length and artist, then from the audio.
 """
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 from services import audio_check, lyrics_sources as ls, providers
 from services.lyrics_sources import Recording
@@ -138,68 +139,80 @@ def gather(
     recording: Optional[Recording],
     vocal_path: Optional[str] = None,
     album: Optional[str] = None,
+    on_partial: Optional[Callable[[list[dict]], None]] = None,
 ) -> list[dict]:
-    """All plausible lyric sheets, best fit first. Nothing here is saved."""
+    """
+    All plausible lyric sheets, best fit first. Nothing here is saved. Every source is asked at once, and
+    `on_partial` gets the ranked list so far each time one has answered, so a caller can show sheets while
+    the slower sources are still being asked.
+    """
     wanted = providers.title_variants(title)
     video_id = recording.video_id if recording else None
-    found: list[Candidate] = []
+    korean = ls.is_korean_song(title, names, duration_s)
 
     def diff_to(other: Optional[float]) -> Optional[float]:
         return abs(other - duration_s) if duration_s and other else None
 
-    # YouTube Music: the recording itself, then its studio counterpart(s).
-    if video_id:
-        timed = ls.fetch_ytmusic_lines(video_id)
-        plain = None if timed else ls.fetch_ytmusic_plain(video_id)
-        if timed or plain:
-            found.append(Candidate("ytmusic", title, names[:1], duration_s, 0.0,
-                                   lrc=ls.format_lrc(timed) if timed else None, plain=plain,
-                                   lines=len(timed) if timed else _count_plain(plain or ""),
-                                   fit="good", video_id=video_id))
-    for sibling in ls.sibling_songs(title, names, duration_s, video_id, max_diff=MAX_LENGTH_DIFF_S, limit=8):
-        timed = ls.fetch_ytmusic_lines(sibling.video_id)
-        plain = None if timed else ls.fetch_ytmusic_plain(sibling.video_id)
-        if not (timed or plain):
-            continue
-        judged = _judge(names, [sibling.artist], sibling.title, wanted, diff_to(sibling.duration_s))
-        if judged is None:
-            continue
-        fit, notes = judged
-        if sibling.duration_s and duration_s and abs(sibling.duration_s - duration_s) > 2:
-            notes.insert(0, "Timed for the studio recording, not for this video")
-        found.append(Candidate("ytmusic", sibling.title, [sibling.artist], sibling.duration_s, diff_to(sibling.duration_s),
-                               lrc=ls.format_lrc(timed) if timed else None, plain=plain,
-                               lines=len(timed) if timed else _count_plain(plain or ""),
-                               fit=fit, notes=notes, video_id=sibling.video_id))
+    def from_ytmusic() -> list[Candidate]:
+        """YouTube Music: the recording itself, then its studio counterpart(s)."""
+        out: list[Candidate] = []
+        if video_id:
+            timed = ls.fetch_ytmusic_lines(video_id)
+            plain = None if timed else ls.fetch_ytmusic_plain(video_id)
+            if timed or plain:
+                out.append(Candidate("ytmusic", title, names[:1], duration_s, 0.0,
+                                     lrc=ls.format_lrc(timed) if timed else None, plain=plain,
+                                     lines=len(timed) if timed else _count_plain(plain or ""),
+                                     fit="good", video_id=video_id))
+        for sibling in ls.sibling_songs(title, names, duration_s, video_id, max_diff=MAX_LENGTH_DIFF_S, limit=8):
+            timed = ls.fetch_ytmusic_lines(sibling.video_id)
+            plain = None if timed else ls.fetch_ytmusic_plain(sibling.video_id)
+            if not (timed or plain):
+                continue
+            judged = _judge(names, [sibling.artist], sibling.title, wanted, diff_to(sibling.duration_s))
+            if judged is None:
+                continue
+            fit, notes = judged
+            if sibling.duration_s and duration_s and abs(sibling.duration_s - duration_s) > 2:
+                notes.insert(0, "Timed for the studio recording, not for this video")
+            out.append(Candidate("ytmusic", sibling.title, [sibling.artist], sibling.duration_s, diff_to(sibling.duration_s),
+                                 lrc=ls.format_lrc(timed) if timed else None, plain=plain,
+                                 lines=len(timed) if timed else _count_plain(plain or ""),
+                                 fit=fit, notes=notes, video_id=sibling.video_id))
+        return out
 
-    # LRCLib: the exact lookup (it answers on duration) and every search hit.
-    records: list[dict] = []
-    length = round(duration_s) if duration_s else None
-    for variant in wanted:
-        for name in names or [""]:
-            record = ls.fetch_lrclib_record(variant, name, album, length) if name else None
-            if record:
-                records.append(record)
-    for entry in providers.lrclib_entries(wanted):
-        records.append({"trackName": entry.title, "artistName": entry.artists[0] if entry.artists else "",
-                        "duration": entry.duration_s, "syncedLyrics": entry.synced, "plainLyrics": entry.plain})
-    for record in records:
-        timed, plain = record.get("syncedLyrics") or None, record.get("plainLyrics") or None
-        if not (timed or plain):
-            continue
-        artists = [record.get("artistName") or ""]
-        diff = diff_to(record.get("duration"))
-        judged = _judge(names, artists, record.get("trackName") or "", wanted, diff)
-        if judged is None:
-            continue
-        fit, notes = judged
-        found.append(Candidate("lrclib", record.get("trackName") or "", artists, record.get("duration"), diff,
-                               lrc=timed, plain=None if timed else plain,
-                               lines=len(ls.parse_lrc(timed)) if timed else _count_plain(plain or ""),
-                               fit=fit, notes=notes))
+    def from_lrclib() -> list[Candidate]:
+        """LRCLib: the exact lookup (it answers on duration) and every search hit."""
+        out: list[Candidate] = []
+        records: list[dict] = []
+        length = round(duration_s) if duration_s else None
+        for variant in wanted:
+            for name in names or [""]:
+                record = ls.fetch_lrclib_record(variant, name, album, length) if name else None
+                if record:
+                    records.append(record)
+        for entry in providers.lrclib_entries(wanted):
+            records.append({"trackName": entry.title, "artistName": entry.artists[0] if entry.artists else "",
+                            "duration": entry.duration_s, "syncedLyrics": entry.synced, "plainLyrics": entry.plain})
+        for record in records:
+            timed, plain = record.get("syncedLyrics") or None, record.get("plainLyrics") or None
+            if not (timed or plain):
+                continue
+            artists = [record.get("artistName") or ""]
+            diff = diff_to(record.get("duration"))
+            judged = _judge(names, artists, record.get("trackName") or "", wanted, diff)
+            if judged is None:
+                continue
+            fit, notes = judged
+            out.append(Candidate("lrclib", record.get("trackName") or "", artists, record.get("duration"), diff,
+                                 lrc=timed, plain=None if timed else plain,
+                                 lines=len(ls.parse_lrc(timed)) if timed else _count_plain(plain or ""),
+                                 fit=fit, notes=notes))
+        return out
 
-    # Every timed provider: only fetch the lyrics of entries that could be this song, nearest length first.
-    for search, fetch, _ in providers.timed_providers():
+    def from_provider(search, fetch) -> list[Candidate]:
+        """A timed provider: only fetch the lyrics of entries that could be this song, nearest length first."""
+        out: list[Candidate] = []
         entries = []
         for entry in search(wanted, names):
             diff = diff_to(entry.duration_s)
@@ -210,39 +223,73 @@ def gather(
         for entry, diff, (fit, notes) in entries[:MAX_NETEASE_FETCHES]:
             fetch(entry)
             if entry.synced:
-                found.append(Candidate(entry.source, entry.title, entry.artists, entry.duration_s, diff, lrc=entry.synced,
-                                       lines=len(ls.parse_lrc(entry.synced)), words=bool(entry.word_lines),
-                                       fit=fit, notes=notes))
+                out.append(Candidate(entry.source, entry.title, entry.artists, entry.duration_s, diff, lrc=entry.synced,
+                                     lines=len(ls.parse_lrc(entry.synced)), words=bool(entry.word_lines),
+                                     fit=fit, notes=notes))
+        return out
 
-    # The same sheet from two places is one choice: keep the better-labelled one.
-    unique: dict[str, Candidate] = {}
-    for c in found:
-        key = ls._norm(c.lrc or c.plain or "")
-        if not key:
-            continue
-        kept = unique.get(key)
-        if kept is None or (_FIT_RANK[c.fit], not c.words, _SOURCE_RANK[c.source]) < (_FIT_RANK[kept.fit], not kept.words, _SOURCE_RANK[kept.source]):
-            unique[key] = c
-    candidates = list(unique.values())
-
-    env = None
-    if vocal_path:
+    def load_vocals():
         try:
-            env = audio_check.load_envelope(vocal_path)
+            return audio_check.load_envelope(vocal_path)
         except Exception as e:  # noqa: BLE001 - no audio check is not a reason to list nothing
             log.warning("Could not read the vocals at %s: %r", vocal_path, e)
-    for c in candidates:
-        if c.lrc:
-            c.audio = _check_audio(env, c.lrc)
-            _apply_audio(c)
-        _flag_romanized(c, ls.is_korean_song(title, names, duration_s))
+            return None
 
-    candidates.sort(key=lambda c: (
-        _FIT_RANK[c.fit], not c.timed, not c.words, _AUDIO_RANK[(c.audio or {}).get("status")],
-        c.length_diff_s if c.length_diff_s is not None else 999, _SOURCE_RANK[c.source]))
-    out = []
-    for i, c in enumerate(candidates[:MAX_CANDIDATES]):
-        c.lrc = _tidy(c.lrc)
-        c.id = f"{c.source}-{i}"
-        out.append(asdict(c))
-    return out
+    found: list[Candidate] = []
+    audited: set[int] = set()
+    env = None
+    env_loaded = vocal_path is None  # whether reading the vocals is over (it may have failed): there is nothing to wait for
+
+    def ranked() -> list[dict]:
+        """The sheets so far, best first. The same sheet from two places is one choice: keep the better-labelled one."""
+        unique: dict[str, Candidate] = {}
+        for c in found:
+            key = ls._norm(c.lrc or c.plain or "")
+            if not key:
+                continue
+            kept = unique.get(key)
+            if kept is None or (_FIT_RANK[c.fit], not c.words, _SOURCE_RANK[c.source]) < (_FIT_RANK[kept.fit], not kept.words, _SOURCE_RANK[kept.source]):
+                unique[key] = c
+        candidates = list(unique.values())
+        for c in candidates:
+            if id(c) in audited:
+                continue
+            if c.lrc and not env_loaded:
+                continue  # the vocals are still being read: this one is checked on a later pass
+            audited.add(id(c))
+            if c.lrc:
+                c.audio = _check_audio(env, c.lrc)
+                _apply_audio(c)
+            _flag_romanized(c, korean)
+        candidates.sort(key=lambda c: (
+            _FIT_RANK[c.fit], not c.timed, not c.words, _AUDIO_RANK[(c.audio or {}).get("status")],
+            c.length_diff_s if c.length_diff_s is not None else 999, _SOURCE_RANK[c.source]))
+        out = []
+        for i, c in enumerate(candidates[:MAX_CANDIDATES]):
+            row = asdict(c)
+            row["lrc"] = _tidy(c.lrc)
+            row["id"] = f"{c.source}-{i}"
+            out.append(row)
+        return out
+
+    jobs = [from_ytmusic, from_lrclib] + [(lambda s=search, f=fetch: from_provider(s, f))
+                                          for search, fetch, _ in providers.timed_providers()]
+    with ThreadPoolExecutor(len(jobs) + 1, thread_name_prefix="candidates") as pool:
+        vocals = pool.submit(load_vocals) if vocal_path else None
+        pending = {pool.submit(job): job for job in jobs}
+        if vocals is not None:
+            pending[vocals] = None
+        for future in as_completed(list(pending)):
+            if future is vocals:
+                env, env_loaded = future.result(), True
+                if on_partial and found:
+                    on_partial(ranked())
+                continue
+            try:
+                found.extend(future.result())
+            except Exception as e:  # noqa: BLE001 - one source being down must not hide the others
+                log.warning("A lyrics source failed for %r: %r", title, e)
+                continue
+            if on_partial and found:  # a source with nothing says nothing new
+                on_partial(ranked())
+    return ranked()

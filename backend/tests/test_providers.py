@@ -546,3 +546,37 @@ def test_a_looser_match_is_still_used_when_nothing_better_exists(monkeypatch):
     entry = providers.find_entry("Song", ["Nine Chen"], 200.0, fold=_norm, same_artist=_same_artist,
                                  other_script=_artist_in_other_script)
     assert entry is loose and entry.loose_artist
+
+
+def test_candidates_are_reported_as_each_source_answers(monkeypatch):
+    """The slowest source must not hold back the ones that are already in."""
+    import threading
+    from services import candidates, lyrics_sources as ls
+    gate = threading.Event()
+
+    def quick(variants, names):
+        return [providers_entry("qq", "[00:01.00]hello\n[00:05.00]world")]
+
+    def slow(variants, names):
+        assert gate.wait(5)
+        return [providers_entry("kugou", "[00:02.00]other\n[00:06.00]words")]
+
+    def providers_entry(source, lrc):
+        from services.providers import Entry
+        return Entry(source, "Song", ["Artist"], 200.0, synced=lrc)
+
+    monkeypatch.setattr(candidates.providers, "timed_providers",
+                        lambda: [(quick, lambda e: None, 3), (slow, lambda e: None, 3)])
+    monkeypatch.setattr(candidates.providers, "lrclib_entries", lambda wanted: [])
+    monkeypatch.setattr(ls, "fetch_lrclib_record", lambda *a, **k: None)
+    monkeypatch.setattr(ls, "sibling_songs", lambda *a, **k: [])
+    seen = []
+
+    def on_partial(rows):
+        seen.append([r["source"] for r in rows])
+        if len(seen) == 1:
+            gate.set()  # the quick source is already listed: only now may the slow one answer
+
+    final = candidates.gather("Song", ["Artist"], 200.0, None, on_partial=on_partial)
+    assert seen[0] == ["qq"]
+    assert sorted(r["source"] for r in final) == ["kugou", "qq"] and sorted(seen[-1]) == ["kugou", "qq"]

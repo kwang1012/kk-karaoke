@@ -14,7 +14,7 @@ import ConfirmDialog from 'src/components/LyricsEditor/ConfirmDialog';
 import type { LyricsInfo } from 'src/components/LyricsEditor/info';
 import LineRow, { type RowActions } from 'src/components/LyricsEditor/LineRow';
 import {
-  activeIndex, alignmentSignature, formatLrc, insertAfter, mapText, newRow, nextWord, nudge, parseLrc, problems, removeAt, setText, splitWords, stampWord,
+  activeIndex, activeWord, alignmentSignature, formatLrc, insertAfter, mapText, newRow, nextWord, nudge, parseLrc, problems, removeAt, setText, splitWords, stampWord,
   pasteLines, renameWordInRow, setTime, setWords, shiftAll, sortRows, splitPlain, type Row,
 } from 'src/components/LyricsEditor/model';
 import type { PlayerHandle } from 'src/components/LyricsEditor/Player';
@@ -637,7 +637,7 @@ export default function LyricsEditor({
             onMouseDown={() => listRef.current?.focus({ preventScroll: true })}
           >
             {rows.map((row, i) => (
-              <LineRow key={row.id} showSinger={showSinger} row={row} index={i} active={i === active} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
+              <LineRow key={row.id} showSinger={showSinger} row={row} index={i} active={i === active} activeWord={i === active ? activeWord(row, progress) : undefined} selected={i === selected} outOfOrder={issues.outOfOrder.has(i)} actions={actions} singers={Array.from(new Map(rows.filter((r) => r.singer).map((r) => [r.singer!.id, r.singer!])).values())} />
             ))}
             <div className="p-2">
               <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => actions.insertBelow(rows.length - 1)}>

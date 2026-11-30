@@ -31,11 +31,11 @@ export type RowActions = {
 
 const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
-type Props = { singers: LyricSinger[]; showSinger: boolean; row: Row; index: number; active: boolean; selected: boolean; outOfOrder: boolean; actions: RowActions };
+type Props = { singers: LyricSinger[]; showSinger: boolean; row: Row; index: number; active: boolean; /** the word being sung now, in this row's words */ activeWord?: number; selected: boolean; outOfOrder: boolean; actions: RowActions };
 
 /** One word of a line in its own box: Enter or leaving the box applies the edit, Escape drops it. */
-function BoxInput({ value, label, wordId, timed, rowId, placeholder, className, onCommit, onPaste, onEnter, onStamp, onFocus }: {
-  value: string; label: string; wordId?: string; timed?: boolean; rowId?: number; placeholder?: string; className?: string;
+function BoxInput({ value, label, wordId, timed, sung, rowId, placeholder, className, onCommit, onPaste, onEnter, onStamp, onFocus }: {
+  value: string; label: string; wordId?: string; timed?: boolean; sung?: boolean; rowId?: number; placeholder?: string; className?: string;
   onCommit: (text: string) => void; onPaste: (e: React.ClipboardEvent<HTMLInputElement>) => void; onEnter: () => void; onStamp: () => void; onFocus?: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -70,6 +70,7 @@ function BoxInput({ value, label, wordId, timed, rowId, placeholder, className, 
       className={cn(
         'h-8 rounded-md border bg-background px-1.5 text-base outline-none [field-sizing:content] min-w-6 focus:border-ring focus:ring-2 focus:ring-ring/30',
         timed ? 'border-primary/50' : 'border-dashed text-muted-foreground',
+        sung && 'border-primary bg-primary/20 font-semibold text-primary',
         className
       )}
     />
@@ -77,7 +78,7 @@ function BoxInput({ value, label, wordId, timed, rowId, placeholder, className, 
 }
 
 /** One lyric line: its time, its words, and what can be done to it. */
-function LineRow({ row, index, active, selected, outOfOrder, actions, singers, showSinger }: Props) {
+function LineRow({ row, index, active, activeWord, selected, outOfOrder, actions, singers, showSinger }: Props) {
   const t = useT();
   // While the time is being typed it is text; it becomes a time when the field is left.
   const [draft, setDraft] = useState<string | null>(null);
@@ -191,6 +192,7 @@ function LineRow({ row, index, active, selected, outOfOrder, actions, singers, s
             label={t('editor.word.text')}
             wordId={`${row.id}:${n}`}
             timed={b.k !== undefined}
+            sung={b.k !== undefined && b.k === activeWord}
             onCommit={(text) => editBox(n, text)}
             onPaste={(e) => onPasteIn(e, tokens.slice(0, n).join('').length)}
             onEnter={() => actions.stampWord(index, n)}

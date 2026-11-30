@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  activeIndex, formatLrc, formatTime, insertAfter, mapText, nudge, parseLrc, parseTime, problems, removeAt,
+  activeIndex, activeWord, formatLrc, formatTime, insertAfter, mapText, nudge, parseLrc, parseTime, problems, removeAt,
   sameRows, setText, splitWords, tapWord, nextWord, prevWord, firstWordFrom, setTime, shiftAll, sortRows, splitPlain, newRow, editWord, nudgeWord, wordsOutOfOrder, setWords, renameWord, renameWordInRow, pasteLines,
 } from './model.ts';
+import type { Row } from './model.ts';
 
 const plain = (rows: { time: number | null; text: string }[]) => rows.map(({ time, text }) => ({ time, text }));
 
@@ -325,4 +326,16 @@ test('pasted time tags are kept, and a single line is left to the browser', () =
   assert.ok(out);
   assert.deepEqual(plain(out.rows), [{ time: 1, text: 'one' }, { time: 2, text: 'two' }]);
   assert.equal(pasteLines([newRow('x')], 0, 0, 0, 'just one line\n'), null);
+});
+
+
+test('the word being sung is the one whose time it is, and it lingers a moment after it ends', () => {
+  const row: Row = { id: 1, time: 1, text: 'a b c', words: [{ start: 1, end: 1.5, text: 'a' }, { start: 1.5, end: 2, text: 'b' }, { start: 3, end: 3.4, text: 'c' }] };
+  assert.equal(activeWord(row, 0.5), undefined);
+  assert.equal(activeWord(row, 1.2), 0);
+  assert.equal(activeWord(row, 1.5), 1); // the next word takes over exactly at its start
+  assert.equal(activeWord(row, 2.1), 1); // lingering
+  assert.equal(activeWord(row, 2.6), undefined); // the gap
+  assert.equal(activeWord(row, 3.2), 2);
+  assert.equal(activeWord({ id: 2, time: 1, text: 'x' }, 1.2), undefined); // a line without word times
 });

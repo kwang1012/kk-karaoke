@@ -95,6 +95,20 @@ export function activeIndex(rows: Row[], now: number): number {
   return best;
 }
 
+/** How long a word stays lit after its end: a held word is still being sung, and a gap between words is not a flicker. */
+const WORD_LINGER_S = 0.3;
+
+/** Which word of a timed line is being sung at `now` (its index in `row.words`), if any. */
+export function activeWord(row: Row, now: number): number | undefined {
+  const words = row.words;
+  if (!words?.length) return undefined;
+  let found: number | undefined;
+  words.forEach((w, k) => {
+    if (w.start <= now && now < Math.max(w.end, w.start) + WORD_LINGER_S && (found === undefined || w.start >= words[found].start)) found = k;
+  });
+  return found;
+}
+
 export type Problems = { untimed: number; outOfOrder: Set<number> };
 
 /** What stops these rows being saved (untimed) or looks like a mistake (earlier than the row above). */

@@ -319,6 +319,8 @@ export const zhTW: Record<TranslationKey, string> = {
   'editor.candidates.none': '找不到符合這首歌的歌詞。請改用貼上歌詞。',
   'editor.candidates.failed': '無法搜尋：{error}',
   'editor.candidates.summary': '找到 {count} 份，由最相符者開始。選擇後只會填入編輯器，儲存前不會變更任何資料。',
+  'editor.candidates.searchedAt': '搜尋時間 {time}',
+  'editor.candidates.searchAgain': '重新搜尋',
   'editor.candidates.use': '使用這份',
   'editor.candidates.lines': '{count} 行',
   'editor.candidates.timed': '有時間軸',

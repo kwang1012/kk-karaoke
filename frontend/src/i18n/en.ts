@@ -329,6 +329,8 @@ export const en = {
   'editor.candidates.none': 'Nothing that fits this song was found. Paste the lyrics instead.',
   'editor.candidates.failed': 'Could not search: {error}',
   'editor.candidates.summary': '{count} found. Best fit first. Choosing one only fills the editor; nothing is saved until you save.',
+  'editor.candidates.searchedAt': 'Searched at {time}',
+  'editor.candidates.searchAgain': 'Search again',
   'editor.candidates.use': 'Use these',
   'editor.candidates.lines': '{count} lines',
   'editor.candidates.timed': 'Timed',

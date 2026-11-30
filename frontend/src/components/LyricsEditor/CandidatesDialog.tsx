@@ -1,4 +1,4 @@
-import { CircleAlert, Clock, Loader2 } from 'lucide-react';
+import { CircleAlert, Clock, Loader2, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'src/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from 'src/components/ui/dialog';
@@ -12,6 +12,10 @@ const POLL_MS = 1000;
 const SLOW_AFTER_MS = 25_000;
 const STUCK_AFTER_MS = 90_000;
 const GIVE_UP_AFTER_MS = 5 * 60_000;
+// What the sources had for a song is the same a while later, and a search is slow (every source, then the vocals),
+// so a finished search is kept for the session and shown again until it is asked for afresh.
+const KEEP_MS = 60 * 60_000;
+const finished = new Map<string, { at: number; found: Candidate[] }>();
 
 const FIT_TONE = {
   good: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
@@ -33,12 +37,25 @@ export default function CandidatesDialog({
   const t = useT();
   const [found, setFound] = useState<Candidate[] | null>(null);
   const [status, setStatus] = useState<{ kind: 'info' | 'warn' | 'error'; text: string } | null>(null);
+  const [searchedAt, setSearchedAt] = useState<number | null>(null);
+  // Bumped to search again instead of showing what was kept.
+  const [fresh, setFresh] = useState(0);
+  const forced = useRef(false);
   const poller = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     if (!open || !trackId) return;
     let cancelled = false;
+    const kept = finished.get(trackId);
+    if (kept && !forced.current && Date.now() - kept.at < KEEP_MS) {
+      setFound(kept.found);
+      setSearchedAt(kept.at);
+      setStatus(null);
+      return;
+    }
+    forced.current = false;
     setFound(null);
+    setSearchedAt(null);
     setStatus({ kind: 'info', text: t('editor.candidates.searching') });
     const stop = () => poller.current && clearInterval(poller.current);
     (async () => {
@@ -52,7 +69,10 @@ export default function CandidatesDialog({
             if (cancelled) return;
             if (body.state === 'done') {
               stop();
+              const at = Date.now();
+              finished.set(trackId, { at, found: body.result });
               setFound(body.result);
+              setSearchedAt(at);
               setStatus(null);
               return;
             }
@@ -82,7 +102,7 @@ export default function CandidatesDialog({
       cancelled = true;
       stop();
     };
-  }, [open, trackId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, trackId, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -94,6 +114,15 @@ export default function CandidatesDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 px-6 pb-6">
+          {searchedAt !== null && !status && (
+            <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+              <span>{t('editor.candidates.searchedAt', { time: new Date(searchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</span>
+              <Button size="sm" variant="ghost" onClick={() => { forced.current = true; setFresh((n) => n + 1); }}>
+                <RefreshCw className="size-3.5" />
+                {t('editor.candidates.searchAgain')}
+              </Button>
+            </div>
+          )}
           {replacing && found && found.length > 0 && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
               {t('editor.candidates.replace')}

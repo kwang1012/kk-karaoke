@@ -72,7 +72,7 @@ private struct AccountHeader: View {
           if let email = model.auth.session?.user.email, model.auth.accessToken != nil {
             Text(email)
           } else if model.auth.isEnabled {
-            Text("Not signed in")
+            Text("Guest")
           }
         }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }

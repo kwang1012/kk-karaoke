@@ -179,6 +179,8 @@ enum HostAuthError: LocalizedError {
 struct HostPairing: Equatable, Sendable {
   var userCode: String
   var expiresAt: Date
+  /// "google" or "spotify" when the person chose one: the web page goes straight to it.
+  var provider: String?
   var display: String { userCode.count == 8 ? "\(userCode.prefix(4))-\(userCode.suffix(4))" : userCode }
 }
 
@@ -271,13 +273,13 @@ struct HostPairing: Equatable, Sendable {
   // MARK: Signing in
 
   /// Opens the browser to approve this Mac, then waits for the answer.
-  func signIn() {
+  func signIn(provider: String? = nil) {
     guard pairing == nil, configuration != nil else { return }
     error = nil
     generation += 1
     let current = generation
     pollTask?.cancel()
-    pollTask = Task { [weak self] in await self?.pair(current) }
+    pollTask = Task { [weak self] in await self?.pair(current, provider: provider) }
   }
 
   private struct Started: Decodable {
@@ -293,14 +295,14 @@ struct HostPairing: Equatable, Sendable {
     var user: HostUser?
   }
 
-  private func pair(_ current: Int) async {
+  private func pair(_ current: Int, provider: String?) async {
     defer { if generation == current { pairing = nil } }
     do {
       let name = "KKaraoke on " + (Host.current().localizedName ?? "Mac")
       let started: Started = try await post("auth/device/start", ["deviceName": name])
       guard generation == current else { return }
       let expires = Date().addingTimeInterval(started.expiresIn)
-      pairing = HostPairing(userCode: started.userCode, expiresAt: expires)
+      pairing = HostPairing(userCode: started.userCode, expiresAt: expires, provider: provider)
       openApprovalPage()
       let interval = max(minimumPoll, started.interval ?? 3)
       while generation == current, Date() < expires {
@@ -334,6 +336,7 @@ struct HostPairing: Equatable, Sendable {
     guard let pairing else { return }
     var page = URLComponents(url: web().appendingPathComponent("link"), resolvingAgainstBaseURL: false)!
     page.queryItems = [URLQueryItem(name: "code", value: pairing.userCode)]
+    if let provider = pairing.provider { page.queryItems?.append(URLQueryItem(name: "provider", value: provider)) }
     if let url = page.url { openBrowser(url) }
   }
 

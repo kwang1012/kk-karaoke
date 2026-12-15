@@ -92,6 +92,20 @@ private final class AuthURLProtocol: URLProtocol, @unchecked Sendable {
     #expect(try await client.health().api)
   }
 
+  @Test func aChosenProviderIsPassedToTheWebPage() async {
+    let transport = transport()
+    defer { transport.invalidateAndCancel() }
+    var page: URL?
+    let auth = auth(transport: transport, opened: { page = $0 })
+    AuthURLProtocol.responder = { request in
+      request.url?.path == "/api/auth/device/start" ? (200, Self.started) : (200, Data(#"{"status":"pending"}"#.utf8))
+    }
+    auth.signIn(provider: "google")
+    await waitUntil { page != nil }
+    #expect(page?.absoluteString == "https://web.example.test/link?code=ABCD2345&provider=google")
+    auth.cancelLogin()
+  }
+
   @Test func anExpiredCodeDoesNotResumeTheActionOrSaveASession() async {
     let transport = transport()
     defer { transport.invalidateAndCancel() }

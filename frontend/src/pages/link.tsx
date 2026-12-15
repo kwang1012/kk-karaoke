@@ -6,7 +6,7 @@ import { Button } from 'src/components/ui/button';
 import { Input } from 'src/components/ui/input';
 import Logo from 'src/components/Logo';
 import { useT } from 'src/i18n';
-import { authEnabled, openLogin, profileOf, useAuthStore } from 'src/lib/auth';
+import { authEnabled, openLogin, profileOf, signInWithProvider, useAuthStore, type OAuthProvider } from 'src/lib/auth';
 import { useRoomStore } from 'src/store/room';
 import { deviceAuth, deviceAuthError } from 'src/apis/deviceAuth';
 import { formatUserCode, normalizeUserCode, USER_CODE_LENGTH } from 'src/utils/userCode';
@@ -32,8 +32,23 @@ export default function LinkTvView() {
   const [error, setError] = useState('');
 
   // Signing in comes first: the code is only looked up for someone who has an account to give.
+  // The Mac app can ask for a provider (?provider=google): go straight to it, once, so backing out of it isn't a loop.
   useEffect(() => {
-    if (ready && !signedIn) openLogin('host');
+    if (!ready || signedIn) return;
+    const provider = params.get('provider');
+    const tried = `link-provider:${params.get('code') ?? ''}`;
+    if ((provider === 'google' || provider === 'spotify') && !sessionStorage.getItem(tried)) {
+      sessionStorage.setItem(tried, '1');
+      void signInWithProvider(provider as OAuthProvider).then((message) => {
+        if (message) {
+          setError(message);
+          openLogin('host');
+        }
+      });
+      return;
+    }
+    openLogin('host');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, signedIn]);
 
   const fail = (caught: unknown) => {

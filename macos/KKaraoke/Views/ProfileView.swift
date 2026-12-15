@@ -23,23 +23,28 @@ struct ProfileView: View {
     VStack(alignment: .leading, spacing: 22) {
       SheetHeading(title: "Profile", subtitle: "How you show up to friends in a room.", onClose: onClose)
       VStack(spacing: 12) {
-        UserAvatar(avatar: avatar, name: nickname.isEmpty ? "?" : nickname, size: 88)
-          .overlay(alignment: .center) { if uploading { ProgressView().controlSize(.small) } }
-        HStack(spacing: 10) {
-          Button { choosing = true } label: { Text(isPhoto ? "Change photo" : "Upload photo") }
-            .buttonStyle(WebButtonStyle(background: .primary.opacity(0.1), foreground: .primary))
-            .disabled(!canUpload || uploading)
-          if isPhoto {
-            Button("Remove") { removePhoto() }.buttonStyle(.plain).stableCursor(.link).foregroundStyle(.secondary)
-              .disabled(uploading)
-          }
-        }
-        if !canUpload {
-          Button("Sign in to upload a photo") {
+        // The picture is the button: it opens the file chooser (or, signed out, the sign-in that a photo needs).
+        Button {
+          if canUpload {
+            choosing = true
+          } else {
             onClose()
             app.auth.openAccount()
           }
-          .buttonStyle(.plain).stableCursor(.link).font(.caption).foregroundStyle(.secondary)
+        } label: {
+          UserAvatar(avatar: avatar, name: nickname.isEmpty ? "?" : nickname, size: 96)
+            .overlay { if uploading { Circle().fill(.black.opacity(0.4)); ProgressView().controlSize(.small) } }
+            .overlay(alignment: .bottomTrailing) {
+              Image(systemName: "camera.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 28, height: 28).background(AppTheme.accent, in: Circle())
+                .overlay { Circle().stroke(AppTheme.card, lineWidth: 3) }
+            }
+        }
+        .buttonStyle(.plain).stableCursor(.link).disabled(uploading).help("Change photo")
+        .accessibilityLabel("Change photo")
+        if isPhoto {
+          Button("Remove") { removePhoto() }.buttonStyle(.plain).stableCursor(.link).font(.callout)
+            .foregroundStyle(.secondary).disabled(uploading)
         }
         if let problem {
           Text(problem).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)

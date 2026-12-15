@@ -1140,6 +1140,15 @@ export const en = {
   "link.home": "Back to KKaraoke",
   "link.invalid": "That code isn't valid any more. Start again on the TV.",
   "link.failed": "Couldn't link the TV. Try again.",
+  "link.app.pageTitle": "Sign in to KKaraoke",
+  "link.app.title": "Sign in to KKaraoke",
+  "link.app.confirmTitle": "Sign in “{name}”?",
+  "link.app.confirmHint": "Only continue if the code matches the one in the app. The app will be able to open rooms and add songs as you, until you sign out there.",
+  "link.app.approve": "Yes, sign in",
+  "link.app.doneTitle": "You're signed in",
+  "link.app.done": "“{name}” is signed in to your account. You can close this page and go back to the app.",
+  "link.app.cancelled": "Sign-in cancelled. You can close this page.",
+  "link.app.invalid": "That sign-in has expired. Start again in the app.",
 } as const;
 
 export type TranslationKey = keyof typeof en;

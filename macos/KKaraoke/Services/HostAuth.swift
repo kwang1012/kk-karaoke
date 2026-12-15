@@ -335,7 +335,7 @@ struct HostPairing: Equatable, Sendable {
   func openApprovalPage() {
     guard let pairing else { return }
     var page = URLComponents(url: web().appendingPathComponent("link"), resolvingAgainstBaseURL: false)!
-    page.queryItems = [URLQueryItem(name: "code", value: pairing.userCode)]
+    page.queryItems = [URLQueryItem(name: "code", value: pairing.userCode), URLQueryItem(name: "app", value: "1")]
     if let provider = pairing.provider { page.queryItems?.append(URLQueryItem(name: "provider", value: provider)) }
     if let url = page.url { openBrowser(url) }
   }

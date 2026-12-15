@@ -1127,4 +1127,13 @@ export const zhTW: Record<TranslationKey, string> = {
   "link.home": "回到 KKaraoke",
   "link.invalid": "這個代碼已失效，請在電視上重新開始。",
   "link.failed": "無法連結電視，請再試一次。",
+  "link.app.pageTitle": "登入 KKaraoke",
+  "link.app.title": "登入 KKaraoke",
+  "link.app.confirmTitle": "要讓「{name}」登入嗎？",
+  "link.app.confirmHint": "請確認代碼與 App 中顯示的相符再繼續。App 將能以您的身分開啟房間與加入歌曲，直到您在 App 中登出。",
+  "link.app.approve": "是，登入",
+  "link.app.doneTitle": "已登入",
+  "link.app.done": "「{name}」已登入您的帳號。您可以關閉此頁面並回到 App。",
+  "link.app.cancelled": "已取消登入。您可以關閉此頁面。",
+  "link.app.invalid": "這次登入已失效，請在 App 中重新開始。",
 };

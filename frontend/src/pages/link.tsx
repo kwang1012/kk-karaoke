@@ -19,8 +19,10 @@ type Step =
 /** Where a person approves the code a TV shows, so the TV is signed in to their account. */
 export default function LinkTvView() {
   const t = useT();
-  usePageTitle(t('link.pageTitle'));
   const [params] = useSearchParams();
+  // The Mac app opens this page with ?app=1: it is signing itself in, not a TV, so the page says so.
+  const isApp = params.get('app') === '1';
+  usePageTitle(isApp ? t('link.app.pageTitle') : t('link.pageTitle'));
   const { session, ready } = useAuthStore();
   const signedIn = !authEnabled || !!session;
   // the name and picture this person uses on the web: the account's, else the ones this browser has chosen
@@ -53,7 +55,8 @@ export default function LinkTvView() {
 
   const fail = (caught: unknown) => {
     const { status, message } = deviceAuthError(caught);
-    setError(status === 404 || status === 410 ? t('link.invalid') : (message ?? t('link.failed')));
+    const invalid = isApp ? t('link.app.invalid') : t('link.invalid');
+    setError(status === 404 || status === 410 ? invalid : (message ?? t('link.failed')));
   };
 
   const lookUp = async (value: string) => {
@@ -100,6 +103,54 @@ export default function LinkTvView() {
     setCode('');
     setError('');
   };
+
+  if (isApp) {
+    const appCancel = async () => {
+      if (step.kind === 'confirm') await deviceAuth.deny(step.code).catch(() => undefined);
+      setStep({ kind: 'code' });
+      setError(t('link.app.cancelled'));
+    };
+    return (
+      <div className="flex h-full w-full items-center justify-center overflow-y-auto p-6">
+        <div className="w-full max-w-md space-y-6 text-center">
+          <Logo className="mx-auto size-14" />
+          {!signedIn ? (
+            <>
+              <h1 className="text-2xl font-bold">{t('link.app.title')}</h1>
+              <Button onClick={() => openLogin('host')}>{t('login.signIn')}</Button>
+            </>
+          ) : step.kind === 'confirm' ? (
+            <>
+              <h1 className="text-2xl font-bold">{t('link.app.confirmTitle', { name: step.deviceName })}</h1>
+              <p className="font-mono text-lg tracking-widest">{formatUserCode(step.code)}</p>
+              <p className="text-muted-foreground">{t('link.app.confirmHint')}</p>
+              <div className="flex gap-3">
+                <Button variant="outline" className="flex-1" onClick={appCancel} disabled={busy}>
+                  {t('link.cancel')}
+                </Button>
+                <Button className="flex-1" onClick={() => approve(step.code)} disabled={busy}>
+                  {t('link.app.approve')}
+                </Button>
+              </div>
+            </>
+          ) : step.kind === 'done' ? (
+            <>
+              <Check aria-hidden="true" className="mx-auto size-10 text-primary" />
+              <h1 className="text-2xl font-bold">{t('link.app.doneTitle')}</h1>
+              <p className="text-muted-foreground">{t('link.app.done', { name: step.deviceName })}</p>
+            </>
+          ) : (
+            <h1 className="text-2xl font-bold">{t('link.app.title')}</h1>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full w-full items-center justify-center overflow-y-auto p-6">

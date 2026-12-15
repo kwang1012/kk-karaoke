@@ -82,7 +82,7 @@ private final class AuthURLProtocol: URLProtocol, @unchecked Sendable {
     auth.signIn()
     await waitUntil { auth.pairing != nil }
     #expect(auth.pairing?.display == "ABCD-2345")
-    #expect(page?.absoluteString == "https://web.example.test/link?code=ABCD2345")
+    #expect(page?.absoluteString == "https://web.example.test/link?code=ABCD2345&app=1")
     await waitUntil { auth.session != nil }
     #expect(auth.error == nil && auth.pairing == nil)
     #expect(auth.session?.user.email == "host@example.test")
@@ -102,7 +102,7 @@ private final class AuthURLProtocol: URLProtocol, @unchecked Sendable {
     }
     auth.signIn(provider: "google")
     await waitUntil { page != nil }
-    #expect(page?.absoluteString == "https://web.example.test/link?code=ABCD2345&provider=google")
+    #expect(page?.absoluteString == "https://web.example.test/link?code=ABCD2345&app=1&provider=google")
     auth.cancelLogin()
   }
 

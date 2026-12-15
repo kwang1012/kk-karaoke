@@ -143,6 +143,41 @@ private final class AuthURLProtocol: URLProtocol, @unchecked Sendable {
     #expect(store.value?.refreshToken == "rotated-refresh")
   }
 
+  @Test func browserSignInExchangesTheCodeWithTheProofKey() async throws {
+    let transport = transport()
+    defer { transport.invalidateAndCancel() }
+    let store = MemoryHostSessionStore()
+    var page: URL?
+    let auth = HostAuth(
+      configuration: configuration, transport: transport, store: store,
+      authenticate: { url in
+        page = url
+        return URL(string: "kkaraoke://auth?code=abc123")!
+      })
+    let payload = response()
+    AuthURLProtocol.responder = { request in
+      #expect(request.url?.query == "grant_type=pkce")
+      let body = try Self.body(request)
+      #expect(body["auth_code"] == "abc123")
+      #expect(body["code_verifier"]?.isEmpty == false)
+      return (200, payload)
+    }
+    await auth.signIn(with: .google)
+    let items = URLComponents(url: try #require(page), resolvingAgainstBaseURL: false)?.queryItems
+    #expect(items?.first { $0.name == "provider" }?.value == "google")
+    #expect(items?.first { $0.name == "redirect_to" }?.value == "kkaraoke://auth")
+    #expect(items?.first { $0.name == "code_challenge_method" }?.value == "s256")
+    #expect(auth.error == nil && auth.session?.user.id == "host-1" && store.value != nil)
+  }
+
+  @Test func closingTheBrowserSheetIsNotAnError() async {
+    let auth = HostAuth(
+      configuration: configuration, transport: transport(), store: MemoryHostSessionStore(),
+      authenticate: { _ in throw HostAuthError.cancelled })
+    await auth.signIn(with: .spotify)
+    #expect(auth.error == nil && auth.session == nil && !auth.sending)
+  }
+
   @Test func signOutClearsCredentialsAndLocalDevelopmentNeedsNoLogin() async {
     let transport = transport()
     defer { transport.invalidateAndCancel() }

@@ -70,7 +70,8 @@ enum SpotifyWebError: LocalizedError {
   }
 }
 
-/// Where the sign-in is kept: the Keychain, read only once something was saved there (as `KeychainHostSessionStore`).
+/// Where the sign-in is kept: the Keychain, read only once something was saved there (as `KeychainHostSessionStore`); a
+/// local build with no developer signature uses a private file instead (as `FileHostSessionStore`).
 struct SpotifyTokenStore {
   private let service = (Bundle.main.bundleIdentifier ?? "app.kkaraoke") + ".spotify"
   private let savedKey = "spotifyTokensSaved"
@@ -78,7 +79,11 @@ struct SpotifyTokenStore {
     [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "tokens"]
   }
 
+  private let file = LocalSecretFile(name: "spotify")
+  private var usesFile: Bool { !LocalSecretFile.isDeveloperSigned }
+
   func load() -> SpotifyTokens? {
+    if usesFile { return file.read().flatMap { try? JSONDecoder().decode(SpotifyTokens.self, from: $0) } }
     guard UserDefaults.standard.bool(forKey: savedKey) else { return nil }
     var request = query
     request[kSecReturnData as String] = true
@@ -90,6 +95,7 @@ struct SpotifyTokenStore {
 
   func save(_ tokens: SpotifyTokens) {
     guard let data = try? JSONEncoder().encode(tokens) else { return }
+    if usesFile { _ = file.write(data); return }
     if SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
       var item = query
       item[kSecValueData as String] = data
@@ -100,6 +106,7 @@ struct SpotifyTokenStore {
   }
 
   func clear() {
+    if usesFile { file.remove(); return }
     SecItemDelete(query as CFDictionary)
     UserDefaults.standard.removeObject(forKey: savedKey)
   }

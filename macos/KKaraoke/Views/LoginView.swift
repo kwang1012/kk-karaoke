@@ -33,6 +33,21 @@ struct LoginView: View {
         Button("Sign out") { app.auth.signOut() }.buttonStyle(.plain).stableCursor(.link).foregroundStyle(.secondary)
       } else {
         VStack(spacing: 12) {
+          ForEach(HostProvider.allCases, id: \.self) { provider in
+            Button { Task { await app.auth.signIn(with: provider) } } label: {
+              HStack {
+                Spacer()
+                Text(provider == .google ? "Continue with Google" : "Continue with Spotify")
+                Spacer()
+              }
+            }
+            .buttonStyle(WebButtonStyle(height: 44)).disabled(app.auth.sending)
+          }
+          HStack {
+            Rectangle().fill(.quaternary).frame(height: 1)
+            Text("or").font(.caption).foregroundStyle(.secondary)
+            Rectangle().fill(.quaternary).frame(height: 1)
+          }
           TextField("Email", text: $email).textContentType(.emailAddress).focused($emailFocused)
             .webInput()
           SecureField("Password", text: $password).textContentType(.password)

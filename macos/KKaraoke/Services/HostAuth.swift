@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Observation
 import Security
@@ -54,7 +55,9 @@ struct HostUser: Codable, Sendable {
 }
 
 /// Reading the Keychain can raise a password prompt (an item left by a differently signed build), so it is only
-/// read once this app has saved a sign-in: most people never sign in as a host and never touch it.
+/// read once this app has saved a sign-in: most people never sign in as a host and never touch it. A build with no
+/// developer signature (a local Xcode build: it is a new identity to the Keychain every time) keeps it in a private
+/// file instead, see `LocalSecretFile`.
 struct KeychainHostSessionStore: HostSessionStore {
   private let service = (Bundle.main.bundleIdentifier ?? "app.kkaraoke") + ".host-auth"
   private let defaults = UserDefaults.standard
@@ -101,14 +104,102 @@ struct KeychainHostSessionStore: HostSessionStore {
   }
 }
 
+/// The sign-in kept in a private file, for builds the Keychain would ask a password for on every rebuild.
+struct FileHostSessionStore: HostSessionStore {
+  private let file = LocalSecretFile(name: "host-auth")
+  func load(account: String) throws -> HostSession? {
+    guard let data = file.read(), let all = try? JSONDecoder().decode([String: HostSession].self, from: data)
+    else { return nil }
+    return all[account]
+  }
+  func save(_ session: HostSession, account: String) throws {
+    var all = file.read().flatMap { try? JSONDecoder().decode([String: HostSession].self, from: $0) } ?? [:]
+    all[account] = session
+    guard file.write(try JSONEncoder().encode(all)) else { throw HostAuthError.secureStorage }
+  }
+  func clear(account: String) {
+    var all = file.read().flatMap { try? JSONDecoder().decode([String: HostSession].self, from: $0) } ?? [:]
+    all[account] = nil
+    if all.isEmpty { file.remove() } else { _ = file.write((try? JSONEncoder().encode(all)) ?? Data()) }
+  }
+}
+
+/// A secret in a file only this app (its sandbox container) and this user can read: owner-only, never backed up.
+struct LocalSecretFile {
+  let name: String
+  private var url: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("secrets", isDirectory: true).appendingPathComponent(name)
+  }
+  /// False for an ad-hoc or unsigned build (no team identifier): such a build cannot keep a Keychain item without
+  /// a password prompt each time it is rebuilt.
+  static let isDeveloperSigned: Bool = {
+    var code: SecCode?
+    var staticCode: SecStaticCode?
+    var info: CFDictionary?
+    guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+      SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+      SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+        == errSecSuccess
+    else { return false }
+    return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] != nil
+  }()
+  func read() -> Data? { try? Data(contentsOf: url) }
+  func write(_ data: Data) -> Bool {
+    do {
+      let folder = url.deletingLastPathComponent()
+      try FileManager.default.createDirectory(
+        at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try data.write(to: url, options: .atomic)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      var target = url
+      try? target.setResourceValues(values)
+      return true
+    } catch { return false }
+  }
+  func remove() { try? FileManager.default.removeItem(at: url) }
+}
+
+enum HostProvider: String, CaseIterable, Sendable { case google, spotify }
+
+/// Opens the sign-in page in the system web sign-in sheet (it shares the browser's sessions) and returns the
+/// `kkaraoke://` link the page ends on.
+@MainActor final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
+  static let scheme = "kkaraoke"
+  private var session: ASWebAuthenticationSession?
+  static func run(_ url: URL) async throws -> URL {
+    let flow = WebSignIn()
+    return try await flow.start(url)
+  }
+  private func start(_ url: URL) async throws -> URL {
+    try await withCheckedThrowingContinuation { continuation in
+      let session = ASWebAuthenticationSession(url: url, callbackURLScheme: Self.scheme) {
+        callback, error in
+        if let callback { continuation.resume(returning: callback) } else {
+          continuation.resume(throwing: error ?? HostAuthError.cancelled)
+        }
+      }
+      session.presentationContextProvider = self
+      self.session = session
+      if !session.start() { continuation.resume(throwing: HostAuthError.cancelled) }
+    }
+  }
+  nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+    MainActor.assumeIsolated { NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor() }
+  }
+}
+
 enum HostAuthError: LocalizedError {
-  case notConfigured, invalidLogin, secureStorage
+  case notConfigured, invalidLogin, secureStorage, cancelled
   case server(String)
   var errorDescription: String? {
     switch self {
     case .notConfigured: tr("Sign-in is not configured for this build.")
     case .invalidLogin: tr("Wrong email or password. Ask the owner if you need an account.")
     case .secureStorage: tr("Couldn't save sign-in securely in Keychain. Try again.")
+    case .cancelled: nil
     case .server(let message): message
     }
   }
@@ -136,6 +227,7 @@ enum HostAuthError: LocalizedError {
   @ObservationIgnored private let configuration: HostAuthConfiguration?
   @ObservationIgnored private let transport: URLSession
   @ObservationIgnored private let store: any HostSessionStore
+  @ObservationIgnored private let authenticate: (URL) async throws -> URL
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
   @ObservationIgnored private var pendingAction: (() -> Void)?
   @ObservationIgnored private var generation = 0
@@ -143,8 +235,10 @@ enum HostAuthError: LocalizedError {
 
   init(
     configuration: HostAuthConfiguration? = .bundled(), transport: URLSession = .shared,
-    store: any HostSessionStore = KeychainHostSessionStore()
+    store: any HostSessionStore = LocalSecretFile.isDeveloperSigned ? KeychainHostSessionStore() : FileHostSessionStore(),
+    authenticate: @escaping (URL) async throws -> URL = { try await WebSignIn.run($0) }
   ) {
+    self.authenticate = authenticate
     self.configuration = configuration
     self.transport = transport
     self.store = store
@@ -179,6 +273,39 @@ enum HostAuthError: LocalizedError {
   }
 
   func signIn(email: String, password: String) async {
+    await sign {
+      try await self.token(
+        grant: "password",
+        body: [
+          "email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password,
+        ])
+    }
+  }
+
+  /// Signs in with Google or Spotify in the browser sheet (PKCE: the app holds no secret and never sees a password).
+  func signIn(with provider: HostProvider) async {
+    guard let configuration else { return }
+    await sign {
+      let verifier = SpotifyPKCE.verifier()
+      var page = URLComponents(
+        url: configuration.url.appendingPathComponent("auth/v1/authorize"),
+        resolvingAgainstBaseURL: false)!
+      page.queryItems = [
+        URLQueryItem(name: "provider", value: provider.rawValue),
+        URLQueryItem(name: "redirect_to", value: "\(WebSignIn.scheme)://auth"),
+        URLQueryItem(name: "code_challenge", value: SpotifyPKCE.challenge(for: verifier)),
+        URLQueryItem(name: "code_challenge_method", value: "s256"),
+      ]
+      let callback = try await self.authenticate(page.url!)
+      let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+      guard let code = items.first(where: { $0.name == "code" })?.value else {
+        throw HostAuthError.server(tr("Couldn't sign in. Try again, or ask the owner for help."))
+      }
+      return try await self.token(grant: "pkce", body: ["auth_code": code, "code_verifier": verifier])
+    }
+  }
+
+  private func sign(_ obtain: () async throws -> HostSession) async {
     guard !sending else { return }
     sending = true
     error = nil
@@ -186,11 +313,7 @@ enum HostAuthError: LocalizedError {
     let current = generation
     defer { sending = false }
     do {
-      let result = try await token(
-        grant: "password",
-        body: [
-          "email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password,
-        ])
+      let result = try await obtain()
       guard generation == current, let configuration else { return }
       try store.save(result, account: configuration.url.absoluteString)
       session = result
@@ -199,7 +322,11 @@ enum HostAuthError: LocalizedError {
       pendingAction = nil
       showLogin = false
       action?()
-    } catch { if generation == current { self.error = error.localizedDescription } }
+    } catch {
+      var closed = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+      if case .cancelled? = error as? HostAuthError { closed = true }
+      if generation == current, !closed { self.error = error.localizedDescription }
+    }
   }
 
   func cancelLogin() {

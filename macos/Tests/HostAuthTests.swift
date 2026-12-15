@@ -40,154 +40,151 @@ private final class AuthURLProtocol: URLProtocol, @unchecked Sendable {
     config.protocolClasses = [AuthURLProtocol.self]
     return URLSession(configuration: config)
   }
-  private func response(access: String = "test-access", refresh: String = "test-refresh") -> Data {
+  private func auth(
+    transport: URLSession, store: any HostSessionStore = MemoryHostSessionStore(),
+    opened: @escaping (URL) -> Void = { _ in }
+  ) -> HostAuth {
+    HostAuth(
+      configuration: configuration, transport: transport, store: store,
+      api: { URL(string: "https://api.example.test/api")! },
+      web: { URL(string: "https://web.example.test")! }, openBrowser: opened, minimumPoll: 0.01)
+  }
+  private static let started = Data(
+    #"{"deviceCode":"dev-code","userCode":"ABCD2345","expiresIn":600,"interval":0.01}"#.utf8)
+  private static func issued(_ token: String = "test-access") -> Data {
     Data(
       """
-      {"access_token":"\(access)","refresh_token":"\(refresh)","expires_in":3600,"user":{"id":"host-1","email":"host@example.test"}}
+      {"status":"approved","accessToken":"\(token)","expiresIn":2592000,"user":{"id":"host-1","email":"host@example.test","nickname":"","avatar":""}}
       """.utf8)
   }
-  private static func body(_ request: URLRequest) throws -> [String: String] {
-    if let data = request.httpBody {
-      return try JSONDecoder().decode([String: String].self, from: data)
-    }
-    let stream = try #require(request.httpBodyStream)
-    stream.open()
-    defer { stream.close() }
-    var data = Data()
-    var buffer = [UInt8](repeating: 0, count: 1024)
-    while stream.hasBytesAvailable {
-      let count = stream.read(&buffer, maxLength: buffer.count)
-      if count <= 0 { break }
-      data.append(contentsOf: buffer.prefix(count))
-    }
-    return try JSONDecoder().decode([String: String].self, from: data)
+  private func waitUntil(_ condition: () -> Bool) async {
+    for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
   }
 
-  @Test func signInUsesWebAuthAndAuthorizesAPIRequests() async throws {
+  @Test func theBrowserApprovesThisMacAndTheTokenAuthorizesRequests() async throws {
     let transport = transport()
     defer { transport.invalidateAndCancel() }
     let store = MemoryHostSessionStore()
-    let auth = HostAuth(configuration: configuration, transport: transport, store: store)
-    let payload = response()
+    var page: URL?
+    let auth = auth(transport: transport, store: store, opened: { page = $0 })
+    var polls = 0
     AuthURLProtocol.responder = { request in
-      if request.url?.path == "/auth/v1/token" {
-        #expect(request.url?.query == "grant_type=password")
-        #expect(request.value(forHTTPHeaderField: "apikey") == "sb_publishable_test")
-        let body = try Self.body(request)
-        #expect(body["email"] == "host@example.test")
-        #expect(body["password"] == "test-password")
-        return (200, payload)
+      switch request.url?.path {
+      case "/api/auth/device/start": return (200, Self.started)
+      case "/api/auth/device/token":
+        polls += 1
+        return (200, polls < 3 ? Data(#"{"status":"pending"}"#.utf8) : Self.issued())
+      default:
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-access")
+        return (200, Data(#"{"api":true,"redis":true,"worker":true}"#.utf8))
       }
-      #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-access")
-      return (200, Data(#"{"api":true,"redis":true,"worker":true}"#.utf8))
     }
-    await auth.signIn(email: " host@example.test ", password: "test-password")
-    #expect(auth.error == nil)
+    auth.signIn()
+    await waitUntil { auth.pairing != nil }
+    #expect(auth.pairing?.display == "ABCD-2345")
+    #expect(page?.absoluteString == "https://web.example.test/link?code=ABCD2345")
+    await waitUntil { auth.session != nil }
+    #expect(auth.error == nil && auth.pairing == nil)
     #expect(auth.session?.user.email == "host@example.test")
     #expect(store.account == configuration.url.absoluteString)
-    #expect(store.value?.refreshToken == "test-refresh")
     let client = APIClient(
-      baseURL: URL(string: "https://api.example.test")!, token: auth.accessToken, session: transport
-    )
+      baseURL: URL(string: "https://api.example.test/api")!, token: auth.accessToken, session: transport)
     #expect(try await client.health().api)
   }
 
-  @Test func invalidCredentialsDoNotResumeHostActionOrSaveSession() async {
+  @Test func anExpiredCodeDoesNotResumeTheActionOrSaveASession() async {
     let transport = transport()
     defer { transport.invalidateAndCancel() }
     let store = MemoryHostSessionStore()
-    let auth = HostAuth(configuration: configuration, transport: transport, store: store)
-    AuthURLProtocol.responder = { _ in
-      (400, Data(#"{"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#.utf8))
+    let auth = auth(transport: transport, store: store)
+    AuthURLProtocol.responder = { request in
+      request.url?.path == "/api/auth/device/start" ? (200, Self.started) : (410, Data())
     }
     var resumed = false
     #expect(!auth.requireSignIn(.host, retry: { resumed = true }))
-    await auth.signIn(email: "host@example.test", password: "wrong")
-    #expect(!resumed && auth.showLogin)
+    auth.signIn()
+    await waitUntil { auth.error != nil }
+    #expect(!resumed && auth.showLogin && auth.pairing == nil)
     #expect(auth.accessToken == nil && store.value == nil)
-    #expect(auth.error == tr("Wrong email or password. Ask the owner if you need an account."))
+    #expect(auth.error == tr("That sign-in timed out. Try again."))
   }
 
   @Test func successfulSignInResumesTheRequestedActionOnce() async {
     let transport = transport()
     defer { transport.invalidateAndCancel() }
-    let auth = HostAuth(
-      configuration: configuration, transport: transport, store: MemoryHostSessionStore())
-    let payload = response()
-    AuthURLProtocol.responder = { _ in (200, payload) }
+    let auth = auth(transport: transport)
+    AuthURLProtocol.responder = { request in
+      request.url?.path == "/api/auth/device/start" ? (200, Self.started) : (200, Self.issued())
+    }
     var calls = 0
     #expect(!auth.requireSignIn(.addSong, retry: { calls += 1 }))
-    await auth.signIn(email: "host@example.test", password: "test")
+    auth.signIn()
+    await waitUntil { auth.session != nil }
     #expect(calls == 1 && !auth.showLogin)
     #expect(auth.requireSignIn(.host, retry: { calls += 1 }))
     #expect(calls == 1)
   }
 
-  @Test func restoresExpiredSessionByRotatingRefreshToken() async {
+  @Test func cancellingStopsWaitingForTheBrowser() async {
+    let transport = transport()
+    defer { transport.invalidateAndCancel() }
+    let auth = auth(transport: transport)
+    AuthURLProtocol.responder = { request in
+      request.url?.path == "/api/auth/device/start" ? (200, Self.started) : (200, Data(#"{"status":"pending"}"#.utf8))
+    }
+    _ = auth.requireSignIn(.host, retry: {})
+    auth.signIn()
+    await waitUntil { auth.pairing != nil }
+    auth.cancelLogin()
+    #expect(auth.pairing == nil && !auth.showLogin && auth.session == nil && auth.error == nil)
+  }
+
+  @Test func restoreRenewsATokenThatIsRunningOut() async {
     let transport = transport()
     defer { transport.invalidateAndCancel() }
     let store = MemoryHostSessionStore()
     store.value = HostSession(
-      accessToken: "expired", refreshToken: "old-refresh", expiresAt: 1,
-      user: HostUser(id: "host-1", email: nil))
-    let auth = HostAuth(configuration: configuration, transport: transport, store: store)
-    let payload = response(access: "rotated-access", refresh: "rotated-refresh")
+      accessToken: "old", expiresAt: Date().timeIntervalSince1970 + 3600, user: HostUser(id: "host-1", email: nil))
+    let auth = auth(transport: transport, store: store)
     AuthURLProtocol.responder = { request in
-      #expect(request.url?.query == "grant_type=refresh_token")
-      let body = try Self.body(request)
-      #expect(body["refresh_token"] == "old-refresh")
-      return (200, payload)
+      #expect(request.url?.path == "/api/auth/device/refresh")
+      #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer old")
+      return (200, Self.issued("renewed"))
     }
     await auth.restore()
-    #expect(auth.accessToken == "rotated-access")
-    #expect(store.value?.refreshToken == "rotated-refresh")
+    #expect(auth.accessToken == "renewed" && store.value?.accessToken == "renewed")
   }
 
-  @Test func browserSignInExchangesTheCodeWithTheProofKey() async throws {
+  @Test func aRevokedTokenSignsOutOnRestore() async {
     let transport = transport()
     defer { transport.invalidateAndCancel() }
     let store = MemoryHostSessionStore()
-    var page: URL?
-    let auth = HostAuth(
-      configuration: configuration, transport: transport, store: store,
-      authenticate: { url in
-        page = url
-        return URL(string: "kkaraoke://auth?code=abc123")!
-      })
-    let payload = response()
+    store.value = HostSession(
+      accessToken: "revoked", expiresAt: Date().timeIntervalSince1970 + 3600,
+      user: HostUser(id: "host-1", email: nil))
+    let auth = auth(transport: transport, store: store)
+    AuthURLProtocol.responder = { _ in (401, Data()) }
+    await auth.restore()
+    #expect(auth.session == nil && store.value == nil)
+  }
+
+  @Test func signOutRevokesTheTokenAndLocalDevelopmentNeedsNoLogin() async {
+    let transport = transport()
+    defer { transport.invalidateAndCancel() }
+    let store = MemoryHostSessionStore()
+    store.value = HostSession(
+      accessToken: "a", expiresAt: Date().timeIntervalSince1970 + 20 * 24 * 3600,
+      user: HostUser(id: "host-1", email: nil))
+    let auth = auth(transport: transport, store: store)
+    var revoked = false
     AuthURLProtocol.responder = { request in
-      #expect(request.url?.query == "grant_type=pkce")
-      let body = try Self.body(request)
-      #expect(body["auth_code"] == "abc123")
-      #expect(body["code_verifier"]?.isEmpty == false)
-      return (200, payload)
+      if request.url?.path == "/api/auth/device/revoke" { revoked = true }
+      return (200, Data("{}".utf8))
     }
-    await auth.signIn(with: .google)
-    let items = URLComponents(url: try #require(page), resolvingAgainstBaseURL: false)?.queryItems
-    #expect(items?.first { $0.name == "provider" }?.value == "google")
-    #expect(items?.first { $0.name == "redirect_to" }?.value == "kkaraoke://auth")
-    #expect(items?.first { $0.name == "code_challenge_method" }?.value == "s256")
-    #expect(auth.error == nil && auth.session?.user.id == "host-1" && store.value != nil)
-  }
-
-  @Test func closingTheBrowserSheetIsNotAnError() async {
-    let auth = HostAuth(
-      configuration: configuration, transport: transport(), store: MemoryHostSessionStore(),
-      authenticate: { _ in throw HostAuthError.cancelled })
-    await auth.signIn(with: .spotify)
-    #expect(auth.error == nil && auth.session == nil && !auth.sending)
-  }
-
-  @Test func signOutClearsCredentialsAndLocalDevelopmentNeedsNoLogin() async {
-    let transport = transport()
-    defer { transport.invalidateAndCancel() }
-    let store = MemoryHostSessionStore()
-    let auth = HostAuth(configuration: configuration, transport: transport, store: store)
-    let payload = response()
-    AuthURLProtocol.responder = { _ in (200, payload) }
-    await auth.signIn(email: "host@example.test", password: "test")
+    await auth.restore()
     auth.signOut()
-    #expect(auth.session == nil && auth.accessToken == nil && store.value == nil)
+    await waitUntil { revoked }
+    #expect(revoked && auth.session == nil && auth.accessToken == nil && store.value == nil)
     let local = HostAuth(configuration: nil, transport: transport, store: store)
     #expect(!local.isEnabled)
     #expect(local.requireSignIn(.host, retry: {}))
@@ -197,9 +194,9 @@ private final class AuthURLProtocol: URLProtocol, @unchecked Sendable {
   @Test func theHostsRoomIsTheirAccountOnEveryDevice() async {
     let store = MemoryHostSessionStore()
     store.value = HostSession(
-      accessToken: "a", refreshToken: "r", expiresAt: Date().timeIntervalSince1970 + 3600,
+      accessToken: "a", expiresAt: Date().timeIntervalSince1970 + 20 * 24 * 3600,
       user: HostUser(id: "host-1", email: nil))
-    let auth = HostAuth(configuration: configuration, transport: transport(), store: store)
+    let auth = auth(transport: transport(), store: store)
     let room = RoomModel(defaults: UserDefaults(suiteName: "test.account.\(UUID().uuidString)")!)
     room.auth = auth
     let device = room.userId

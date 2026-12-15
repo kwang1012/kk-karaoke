@@ -55,8 +55,31 @@ struct AppNavigation {
 }
 
 private enum JamSheet: String, Identifiable {
-  case invite, join, login
+  case invite, join, login, profile
   var id: String { rawValue }
+}
+
+/// The top of the account menu: who is using this Mac, and whether they are signed in.
+private struct AccountHeader: View {
+  @Environment(AppModel.self) private var model
+  @Environment(RoomModel.self) private var room
+  var body: some View {
+    HStack(spacing: 10) {
+      UserAvatar(avatar: room.avatar, name: room.name.isEmpty ? "?" : room.name, size: 36)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(room.name.isEmpty ? "Guest" : room.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+        Group {
+          if let email = model.auth.session?.user.email, model.auth.accessToken != nil {
+            Text(email)
+          } else if model.auth.isEnabled {
+            Text("Not signed in")
+          }
+        }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 10).padding(.vertical, 8)
+  }
 }
 
 struct RootView: View {
@@ -177,7 +200,9 @@ struct RootView: View {
       case .invite:
         InviteView(onJoin: { activeSheet = .join }, onClose: { activeSheet = nil })
       case .join:
-        JoinRoomView(onClose: { activeSheet = nil }, onLogin: { model.auth.openAccount() })
+        JoinRoomView(onClose: { activeSheet = nil })
+      case .profile:
+        ProfileView(onClose: { activeSheet = nil })
       case .login:
         LoginView(onClose: {
           model.auth.cancelLogin()
@@ -307,17 +332,26 @@ struct RootView: View {
         .padding(.trailing, 6)
       }
       AppMenu(
-        label: "Account",
+        label: "Account", width: 260,
         profile: (room.avatar, room.name.isEmpty ? "?" : room.name)
       ) {
-        AppMenuItem(title: "Your account", icon: "user-round") { activeSheet = .join }
+        AccountHeader()
+        AppMenuDivider()
+        AppMenuItem(title: "Profile", icon: "user-round") { activeSheet = .profile }
         AppMenuItem(title: room.isInJam ? "Room" : "Invite Friends", icon: "user-plus") {
           activeSheet = .invite
         }
         AppMenuItem(title: "Settings…", icon: "settings") { navigate(.settings) }
+        if room.isInJam || model.auth.isEnabled { AppMenuDivider() }
         if room.isInJam {
-          AppMenuDivider()
           AppMenuItem(title: "Leave Room", icon: "log-out", destructive: true) { room.leaveJam() }
+        }
+        if model.auth.isEnabled {
+          if model.auth.session != nil {
+            AppMenuItem(title: "Sign out", icon: "log-out") { model.auth.signOut() }
+          } else {
+            AppMenuItem(title: "Sign in…", icon: "log-in") { model.auth.openAccount() }
+          }
         }
       }
     }

@@ -2,9 +2,6 @@ import SwiftUI
 
 struct LoginView: View {
   @Environment(AppModel.self) private var app
-  @State private var email = ""
-  @State private var password = ""
-  @FocusState private var emailFocused: Bool
   var onClose: () -> Void
 
   var body: some View {
@@ -31,38 +28,27 @@ struct LoginView: View {
         Button(action: onClose) { Text("Done").frame(maxWidth: .infinity) }.buttonStyle(
           WebButtonStyle(height: 44))
         Button("Sign out") { app.auth.signOut() }.buttonStyle(.plain).stableCursor(.link).foregroundStyle(.secondary)
+      } else if let pairing = app.auth.pairing {
+        VStack(spacing: 12) {
+          Text("Finish signing in in your browser").font(.system(size: 15, weight: .semibold))
+          Text(pairing.display).font(.system(size: 28, weight: .semibold, design: .monospaced))
+            .tracking(2).textSelection(.enabled)
+          Text("Check that this code matches the one on the page, then approve this Mac.")
+            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Waiting for you…").font(.callout).foregroundStyle(.secondary)
+          }
+          Button(action: app.auth.openApprovalPage) { Text("Open browser again").frame(maxWidth: .infinity) }
+            .buttonStyle(WebButtonStyle(height: 44))
+          Button("Cancel") { app.auth.cancelLogin(); onClose() }.buttonStyle(.plain).stableCursor(.link)
+            .foregroundStyle(.secondary)
+        }
       } else {
         VStack(spacing: 12) {
-          ForEach(HostProvider.allCases, id: \.self) { provider in
-            Button { Task { await app.auth.signIn(with: provider) } } label: {
-              HStack {
-                Spacer()
-                Text(provider == .google ? "Continue with Google" : "Continue with Spotify")
-                Spacer()
-              }
-            }
-            .buttonStyle(WebButtonStyle(height: 44)).disabled(app.auth.sending)
-          }
-          HStack {
-            Rectangle().fill(.quaternary).frame(height: 1)
-            Text("or").font(.caption).foregroundStyle(.secondary)
-            Rectangle().fill(.quaternary).frame(height: 1)
-          }
-          TextField("Email", text: $email).textContentType(.emailAddress).focused($emailFocused)
-            .webInput()
-          SecureField("Password", text: $password).textContentType(.password)
-            .webInput().onSubmit(signIn)
-          Button(action: signIn) {
-            HStack {
-              Spacer()
-              if app.auth.sending { ProgressView().controlSize(.mini) }
-              Text("Sign in")
-              Spacer()
-            }
-          }
-          .buttonStyle(WebButtonStyle(height: 44)).disabled(
-            email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty
-              || app.auth.sending)
+          Button(action: app.auth.signIn) { Text("Continue in browser").frame(maxWidth: .infinity) }
+            .buttonStyle(WebButtonStyle(height: 44)).keyboardShortcut(.defaultAction)
           if let message = app.auth.error {
             Text(message).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
               .fixedSize(horizontal: false, vertical: true)
@@ -73,20 +59,6 @@ struct LoginView: View {
     .padding(32).frame(width: 448).background(AppTheme.card).preferredColorScheme(.dark).tint(
       AppTheme.accent
     )
-    .onAppear { emailFocused = true }
-    .onDisappear {
-      password = ""
-      if app.auth.showLogin { app.auth.cancelLogin() }
-    }
-  }
-
-  private func signIn() {
-    guard !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !password.isEmpty,
-      !app.auth.sending
-    else { return }
-    let enteredEmail = email
-    let enteredPassword = password
-    password = ""
-    Task { await app.auth.signIn(email: enteredEmail, password: enteredPassword) }
+    .onDisappear { if app.auth.showLogin { app.auth.cancelLogin() } }
   }
 }

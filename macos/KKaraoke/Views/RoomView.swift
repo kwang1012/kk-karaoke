@@ -152,110 +152,38 @@ struct InviteView: View {
 
 struct JoinRoomView: View {
   @Environment(RoomModel.self) private var room
-  @Environment(AppModel.self) private var app
-  @State private var nickname = ""
-  @State private var avatar = ""
   @State private var code = ""
   @State private var joining = false
-  /// Opened again by someone who already has a name, to edit it, rather than the first welcome.
-  @State private var returning = false
   var onClose: () -> Void
-  var onLogin: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
-      HStack {
-        Spacer()
-        Button(action: onClose) { LucideIcon("x", size: 16) }.buttonStyle(WebIconButtonStyle())
-          .keyboardShortcut(.cancelAction).accessibilityLabel("Close")
-      }
-      .padding(.bottom, -22)
-      VStack(spacing: 8) {
-        Image("AppLogo").resizable().frame(width: 80, height: 80)
-        Text(returning ? "Your account" : "Welcome to KKaraoke").font(.system(size: 28, weight: .bold)).tracking(-0.5)
-        Text(returning ? "Your name and avatar. Add a room code to join a room." : "Synced lyrics, vocal removal, and friends on the mic.")
-          .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-      }.frame(maxWidth: .infinity)
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Nickname").font(.callout.weight(.medium))
-        TextField("What should we call you?", text: $nickname).webInput(height: 44)
-          .onChange(of: nickname) { _, value in nickname = String(value.prefix(24)) }
-      }
-      VStack(alignment: .leading, spacing: 12) {
-        Text("Avatar").font(.callout.weight(.medium))
-        LazyVGrid(
-          columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 10
-        ) {
-          ForEach(RoomModel.avatars, id: \.self) { value in
-            Button {
-              avatar = value
-            } label: {
-              UserAvatar(
-                avatar: value,
-                name: value.split(separator: "/").last?.replacingOccurrences(of: ".svg", with: "")
-                  ?? "Avatar", size: 48
-              )
-              .overlay {
-                Circle().strokeBorder(avatar == value ? AppTheme.accent : .clear, lineWidth: 2)
-              }
-            }
-            .buttonStyle(.plain).stableCursor(.link).accessibilityAddTraits(avatar == value ? .isSelected : [])
-          }
-        }
-      }
+      SheetHeading(
+        title: "Join a room", subtitle: "Enter the code shown on the TV or in a friend's invitation.", onClose: onClose)
       VStack(alignment: .leading, spacing: 8) {
         Text("Room code").font(.callout.weight(.medium))
-        TextField("", text: $code).webInput(height: 44).font(
-          .system(.body, design: .monospaced)
-        )
-        .onChange(of: code) { _, value in
-          code = String(value.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(8))
-        }
-        .onSubmit(join)
-        Text(room.message ?? tr("Optional. Enter the code shown on the TV to join that room."))
-          .font(.caption).foregroundStyle(room.message == nil ? Color.secondary : .red)
+        TextField("", text: $code).webInput(height: 44).font(.system(.body, design: .monospaced))
+          .onChange(of: code) { _, value in
+            code = String(value.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(8))
+          }
+          .onSubmit(join)
+        if let message = room.message { Text(message).font(.caption).foregroundStyle(.red) }
       }
       Button(action: join) {
         HStack {
           Spacer()
           if joining { ProgressView().controlSize(.mini) }
-          Text(returning ? (code.isEmpty ? "Save" : "Join room") : "Start singing")
+          Text("Join room")
           Spacer()
         }
       }
-      .buttonStyle(WebButtonStyle(height: 44)).disabled(
-        nickname.trimmingCharacters(in: .whitespaces).isEmpty || avatar.isEmpty || joining)
-      if app.auth.isEnabled {
-        if let session = app.auth.session, app.auth.accessToken != nil {
-          HStack(spacing: 6) {
-            Text("Signed in as \(session.user.email ?? "host")").font(.callout).foregroundStyle(.secondary)
-            Button("Sign out") { app.auth.signOut() }.buttonStyle(.plain).stableCursor(.link).font(.callout)
-          }.frame(maxWidth: .infinity)
-        } else {
-          Button("Have an account? Sign in", action: onLogin).buttonStyle(.plain).stableCursor(.link).font(.callout)
-            .foregroundStyle(.secondary).frame(maxWidth: .infinity)
-        }
-      }
+      .buttonStyle(WebButtonStyle(height: 44)).keyboardShortcut(.defaultAction).disabled(code.isEmpty || joining)
     }
-    .padding(32).frame(width: 448).background(AppTheme.card).preferredColorScheme(.dark).tint(
-      AppTheme.accent
-    )
-    .onAppear {
-      nickname = room.name
-      avatar = room.avatar
-      returning = !room.name.isEmpty
-    }
+    .padding(32).frame(width: 448).background(AppTheme.card).preferredColorScheme(.dark).tint(AppTheme.accent)
   }
 
   private func join() {
-    let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty, !avatar.isEmpty, !joining else { return }
-    room.name = name
-    room.avatar = avatar
-    if code.isEmpty {
-      onClose()
-      return
-    }
+    guard !code.isEmpty, !joining else { return }
     joining = true
     Task {
       if await room.join(code: code) { onClose() }

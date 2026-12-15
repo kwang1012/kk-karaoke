@@ -1,4 +1,4 @@
-import AuthenticationServices
+import AppKit
 import Foundation
 import Observation
 import Security
@@ -38,7 +38,6 @@ struct HostAuthConfiguration: Sendable {
 
 struct HostSession: Codable, Sendable {
   var accessToken: String
-  var refreshToken: String
   var expiresAt: TimeInterval
   var user: HostUser
 }
@@ -162,64 +161,48 @@ struct LocalSecretFile {
   func remove() { try? FileManager.default.removeItem(at: url) }
 }
 
-enum HostProvider: String, CaseIterable, Sendable { case google, spotify }
-
-/// Opens the sign-in page in the system web sign-in sheet (it shares the browser's sessions) and returns the
-/// `kkaraoke://` link the page ends on.
-@MainActor final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
-  static let scheme = "kkaraoke"
-  private var session: ASWebAuthenticationSession?
-  static func run(_ url: URL) async throws -> URL {
-    let flow = WebSignIn()
-    return try await flow.start(url)
-  }
-  private func start(_ url: URL) async throws -> URL {
-    try await withCheckedThrowingContinuation { continuation in
-      let session = ASWebAuthenticationSession(url: url, callbackURLScheme: Self.scheme) {
-        callback, error in
-        if let callback { continuation.resume(returning: callback) } else {
-          continuation.resume(throwing: error ?? HostAuthError.cancelled)
-        }
-      }
-      session.presentationContextProvider = self
-      self.session = session
-      if !session.start() { continuation.resume(throwing: HostAuthError.cancelled) }
-    }
-  }
-  nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-    MainActor.assumeIsolated { NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor() }
-  }
-}
-
 enum HostAuthError: LocalizedError {
-  case notConfigured, invalidLogin, secureStorage, cancelled
+  case notConfigured, secureStorage, expired, denied
   case server(String)
   var errorDescription: String? {
     switch self {
     case .notConfigured: tr("Sign-in is not configured for this build.")
-    case .invalidLogin: tr("Wrong email or password. Ask the owner if you need an account.")
     case .secureStorage: tr("Couldn't save sign-in securely in Keychain. Try again.")
-    case .cancelled: nil
+    case .expired: tr("That sign-in timed out. Try again.")
+    case .denied: tr("Sign-in was not approved.")
     case .server(let message): message
     }
   }
 }
 
+/// The code a person checks against the page the browser opened while the app waits for them to approve it.
+struct HostPairing: Equatable, Sendable {
+  var userCode: String
+  var expiresAt: Date
+  var display: String { userCode.count == 8 ? "\(userCode.prefix(4))-\(userCode.suffix(4))" : userCode }
+}
+
+/// Signing in as the web does it for a TV (the OAuth device grant, RFC 8628): the app asks the server for a short code,
+/// the browser the person already uses opens the web app's `/link` page, where they sign in however they like (email
+/// code, password, Google, Spotify) and approve this Mac, and the app collects a token of its own. The app never
+/// handles a password, and the token it holds can be revoked from the server.
 @MainActor @Observable final class HostAuth {
   enum Reason { case account, host, addSong }
   private(set) var session: HostSession? {
     didSet {
-      // a refreshed token is the same account
+      // a renewed token is the same account
       if oldValue?.user.id != session?.user.id { onAccountChange?(oldValue?.user.id, session?.user.id) }
     }
   }
   /// Told when the signed-in account changes: its previous and new id, nil when signed out.
   @ObservationIgnored var onAccountChange: ((String?, String?) -> Void)?
-  private(set) var sending = false
+  /// Set while the app waits for the person to approve this Mac in the browser.
+  private(set) var pairing: HostPairing?
   private(set) var error: String?
   var showLogin = false
   private(set) var reason: Reason = .account
   var isEnabled: Bool { configuration != nil }
+  var sending: Bool { pairing != nil }
   var accessToken: String? {
     guard let session, session.expiresAt > Date().timeIntervalSince1970 else { return nil }
     return session.accessToken
@@ -227,21 +210,34 @@ enum HostAuthError: LocalizedError {
   @ObservationIgnored private let configuration: HostAuthConfiguration?
   @ObservationIgnored private let transport: URLSession
   @ObservationIgnored private let store: any HostSessionStore
-  @ObservationIgnored private let authenticate: (URL) async throws -> URL
+  @ObservationIgnored private let api: () -> URL
+  @ObservationIgnored private let web: () -> URL
+  @ObservationIgnored private let openBrowser: (URL) -> Void
+  @ObservationIgnored private let minimumPoll: Double
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
+  @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var pendingAction: (() -> Void)?
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var restored = false
+  /// A token lives 30 days; it is renewed once it has this long left.
+  private static let renewBefore: TimeInterval = 7 * 24 * 3600
 
   init(
     configuration: HostAuthConfiguration? = .bundled(), transport: URLSession = .shared,
-    store: any HostSessionStore = LocalSecretFile.isDeveloperSigned ? KeychainHostSessionStore() : FileHostSessionStore(),
-    authenticate: @escaping (URL) async throws -> URL = { try await WebSignIn.run($0) }
+    store: any HostSessionStore = LocalSecretFile.isDeveloperSigned
+      ? KeychainHostSessionStore() : FileHostSessionStore(),
+    api: @escaping () -> URL = { AppModel.productionAPI },
+    web: @escaping () -> URL = { AppModel.webApp },
+    openBrowser: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+    minimumPoll: Double = 1
   ) {
-    self.authenticate = authenticate
+    self.minimumPoll = minimumPoll
     self.configuration = configuration
     self.transport = transport
     self.store = store
+    self.api = api
+    self.web = web
+    self.openBrowser = openBrowser
   }
 
   func restore() async {
@@ -249,7 +245,7 @@ enum HostAuthError: LocalizedError {
     restored = true
     session = try? store.load(account: configuration.url.absoluteString)
     guard let session else { return }
-    if session.expiresAt < Date().timeIntervalSince1970 + 60 {
+    if session.expiresAt < Date().timeIntervalSince1970 + Self.renewBefore {
       await refresh()
     } else {
       scheduleRefresh()
@@ -272,65 +268,79 @@ enum HostAuthError: LocalizedError {
     return false
   }
 
-  func signIn(email: String, password: String) async {
-    await sign {
-      try await self.token(
-        grant: "password",
-        body: [
-          "email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password,
-        ])
-    }
-  }
+  // MARK: Signing in
 
-  /// Signs in with Google or Spotify in the browser sheet (PKCE: the app holds no secret and never sees a password).
-  func signIn(with provider: HostProvider) async {
-    guard let configuration else { return }
-    await sign {
-      let verifier = SpotifyPKCE.verifier()
-      var page = URLComponents(
-        url: configuration.url.appendingPathComponent("auth/v1/authorize"),
-        resolvingAgainstBaseURL: false)!
-      page.queryItems = [
-        URLQueryItem(name: "provider", value: provider.rawValue),
-        URLQueryItem(name: "redirect_to", value: "\(WebSignIn.scheme)://auth"),
-        URLQueryItem(name: "code_challenge", value: SpotifyPKCE.challenge(for: verifier)),
-        URLQueryItem(name: "code_challenge_method", value: "s256"),
-      ]
-      let callback = try await self.authenticate(page.url!)
-      let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
-      guard let code = items.first(where: { $0.name == "code" })?.value else {
-        throw HostAuthError.server(tr("Couldn't sign in. Try again, or ask the owner for help."))
-      }
-      return try await self.token(grant: "pkce", body: ["auth_code": code, "code_verifier": verifier])
-    }
-  }
-
-  private func sign(_ obtain: () async throws -> HostSession) async {
-    guard !sending else { return }
-    sending = true
+  /// Opens the browser to approve this Mac, then waits for the answer.
+  func signIn() {
+    guard pairing == nil, configuration != nil else { return }
     error = nil
     generation += 1
     let current = generation
-    defer { sending = false }
+    pollTask?.cancel()
+    pollTask = Task { [weak self] in await self?.pair(current) }
+  }
+
+  private struct Started: Decodable {
+    var deviceCode: String
+    var userCode: String
+    var expiresIn: Double
+    var interval: Double?
+  }
+  private struct Issued: Decodable {
+    var status: String?
+    var accessToken: String?
+    var expiresIn: Double?
+    var user: HostUser?
+  }
+
+  private func pair(_ current: Int) async {
+    defer { if generation == current { pairing = nil } }
     do {
-      let result = try await obtain()
-      guard generation == current, let configuration else { return }
-      try store.save(result, account: configuration.url.absoluteString)
-      session = result
-      scheduleRefresh()
-      let action = pendingAction
-      pendingAction = nil
-      showLogin = false
-      action?()
+      let name = "KKaraoke on " + (Host.current().localizedName ?? "Mac")
+      let started: Started = try await post("auth/device/start", ["deviceName": name])
+      guard generation == current else { return }
+      let expires = Date().addingTimeInterval(started.expiresIn)
+      pairing = HostPairing(userCode: started.userCode, expiresAt: expires)
+      openApprovalPage()
+      let interval = max(minimumPoll, started.interval ?? 3)
+      while generation == current, Date() < expires {
+        try await Task.sleep(for: .seconds(interval))
+        guard generation == current else { return }
+        let issued: Issued = try await post("auth/device/token", ["deviceCode": started.deviceCode])
+        guard issued.status == "approved", let token = issued.accessToken, let user = issued.user else { continue }
+        let result = HostSession(
+          accessToken: token,
+          expiresAt: Date().timeIntervalSince1970 + (issued.expiresIn ?? 30 * 24 * 3600), user: user)
+        guard let configuration else { return }
+        try store.save(result, account: configuration.url.absoluteString)
+        session = result
+        scheduleRefresh()
+        let action = pendingAction
+        pendingAction = nil
+        pairing = nil
+        showLogin = false
+        action?()
+        return
+      }
+      if generation == current { throw HostAuthError.expired }
+    } catch is CancellationError {
     } catch {
-      var closed = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
-      if case .cancelled? = error as? HostAuthError { closed = true }
-      if generation == current, !closed { self.error = error.localizedDescription }
+      if generation == current { self.error = error.localizedDescription }
     }
   }
 
+  /// The page the browser opens, with the code filled in. Also reachable again from the sign-in dialog.
+  func openApprovalPage() {
+    guard let pairing else { return }
+    var page = URLComponents(url: web().appendingPathComponent("link"), resolvingAgainstBaseURL: false)!
+    page.queryItems = [URLQueryItem(name: "code", value: pairing.userCode)]
+    if let url = page.url { openBrowser(url) }
+  }
+
   func cancelLogin() {
-    if sending { generation += 1 }
+    generation += 1
+    pollTask?.cancel()
+    pairing = nil
     showLogin = false
     pendingAction = nil
     error = nil
@@ -338,6 +348,8 @@ enum HostAuthError: LocalizedError {
 
   func signOut() {
     generation += 1
+    pollTask?.cancel()
+    pairing = nil
     let token = session?.accessToken
     refreshTask?.cancel()
     refreshTask = nil
@@ -347,81 +359,63 @@ enum HostAuthError: LocalizedError {
     guard let configuration else { return }
     store.clear(account: configuration.url.absoluteString)
     if let token {
-      var request = URLRequest(url: configuration.url.appendingPathComponent("auth/v1/logout"))
+      var request = URLRequest(url: api().appendingPathComponent("auth/device/revoke"))
       request.httpMethod = "POST"
-      request.setValue(configuration.publicKey, forHTTPHeaderField: "apikey")
       request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
       // Create the request before returning; local sign-out is immediate even offline.
       transport.dataTask(with: request).resume()
     }
   }
 
-  private struct TokenResponse: Decodable {
-    var access_token: String
-    var refresh_token: String
-    var expires_in: Double
-    var expires_at: Double?
-    var user: HostUser
-  }
+  // MARK: Requests
 
-  private func token(grant: String, body: [String: String]) async throws -> HostSession {
-    guard let configuration else { throw HostAuthError.notConfigured }
-    var components = URLComponents(
-      url: configuration.url.appendingPathComponent("auth/v1/token"), resolvingAgainstBaseURL: false
-    )!
-    components.queryItems = [URLQueryItem(name: "grant_type", value: grant)]
-    var request = URLRequest(url: components.url!, timeoutInterval: 25)
+  private func post<T: Decodable>(_ path: String, _ body: [String: String], token: String? = nil) async throws -> T {
+    var request = URLRequest(url: api().appendingPathComponent(path), timeoutInterval: 25)
     request.httpMethod = "POST"
-    request.setValue(configuration.publicKey, forHTTPHeaderField: "apikey")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     request.httpBody = try JSONEncoder().encode(body)
     let (data, response) = try await transport.data(for: request)
     guard let response = response as? HTTPURLResponse else {
       throw HostAuthError.server(tr("Sign-in couldn't reach the server. Try again."))
     }
     guard (200..<300).contains(response.statusCode) else {
-      let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-      let code = fields?["error_code"] as? String
-      if code == "invalid_credentials" || response.statusCode == 401 {
-        throw HostAuthError.invalidLogin
+      // Don't display or log arbitrary response bodies.
+      switch response.statusCode {
+      case 410: throw HostAuthError.expired
+      case 401, 403: throw HostAuthError.denied
+      case 429: throw HostAuthError.server(tr("Too many attempts. Try again in a moment."))
+      default: throw HostAuthError.server(tr("Couldn't sign in. Try again, or ask the owner for help."))
       }
-      if grant == "refresh_token", [400, 403].contains(response.statusCode) {
-        throw HostAuthError.invalidLogin
-      }
-      // Don't display or log arbitrary auth response bodies, which may carry credentials.
-      throw HostAuthError.server(
-        response.statusCode == 429
-          ? tr("Too many attempts. Try again in a moment.")
-          : tr("Couldn't sign in. Try again, or ask the owner for help."))
     }
-    let value = try JSONDecoder().decode(TokenResponse.self, from: data)
-    return HostSession(
-      accessToken: value.access_token, refreshToken: value.refresh_token,
-      expiresAt: value.expires_at ?? Date().timeIntervalSince1970 + value.expires_in,
-      user: value.user)
+    return try JSONDecoder().decode(T.self, from: data)
   }
 
+  /// The same device with a fresh 30 days.
   private func refresh() async {
     guard let previous = session else { return }
     let current = generation
     do {
-      let result = try await token(
-        grant: "refresh_token", body: ["refresh_token": previous.refreshToken])
-      guard current == generation, let configuration else { return }
+      let issued: Issued = try await post("auth/device/refresh", [:], token: previous.accessToken)
+      guard current == generation, let configuration, let token = issued.accessToken else { return }
+      let result = HostSession(
+        accessToken: token,
+        expiresAt: Date().timeIntervalSince1970 + (issued.expiresIn ?? 30 * 24 * 3600),
+        user: issued.user ?? previous.user)
       try store.save(result, account: configuration.url.absoluteString)
       session = result
       scheduleRefresh()
-    } catch HostAuthError.invalidLogin { signOut() } catch {
-      if current == generation { scheduleRefresh(retryAfter: 30) }
+    } catch HostAuthError.denied { signOut() } catch HostAuthError.expired { signOut() } catch {
+      if current == generation { scheduleRefresh(retryAfter: 300) }
     }
   }
 
   private func scheduleRefresh(retryAfter: Double? = nil) {
     refreshTask?.cancel()
     guard let session else { return }
-    let delay = retryAfter ?? max(1, session.expiresAt - Date().timeIntervalSince1970 - 60)
+    let delay = retryAfter ?? max(60, session.expiresAt - Date().timeIntervalSince1970 - Self.renewBefore)
     refreshTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      do { try await Task.sleep(for: .seconds(min(delay, 24 * 3600))) } catch { return }
       guard !Task.isCancelled else { return }
       await self?.refresh()
     }

@@ -1,4 +1,5 @@
 import secrets
+import socket
 import yt_dlp
 import os
 import re
@@ -9,38 +10,84 @@ import opencc
 
 
 import time
+from urllib.parse import urlsplit
 
-from config import DOWNLOAD_MAX_S, DOWNLOAD_MIN_KIBPS, DOWNLOAD_SLOW_FOR_S, YTDLP_COOKIES_FILE, YTDLP_PROXY
+from config import (DOWNLOAD_MAX_S, DOWNLOAD_MIN_KIBPS, DOWNLOAD_SLOW_FOR_S, YTDLP_COOKIES_FILE, YTDLP_PROXY,
+                    YTDLP_PROXY_PRIMARY)
 from utils import RAW_AUDIO_DIR
 
 _s2t_converter = opencc.OpenCC('s2tw')
 _t2s_converter = opencc.OpenCC('t2s')
 
 
-def _network_opts() -> dict:
+_PRIMARY_CHECK_TTL_S = 30
+_primary_checked: tuple[float, bool] = (float("-inf"), False)
+
+
+def _primary_up() -> bool:
+    """Is the primary proxy accepting connections? Cached briefly: a dead one would cost a timeout on every fetch."""
+    global _primary_checked
+    checked_at, up = _primary_checked
+    if time.monotonic() - checked_at < _PRIMARY_CHECK_TTL_S:
+        return up
+    parts = urlsplit(YTDLP_PROXY_PRIMARY)
+    try:
+        with socket.create_connection((parts.hostname, parts.port or 1080), timeout=3):
+            up = True
+    except (OSError, ValueError):
+        up = False
+    _primary_checked = (time.monotonic(), up)
+    if not up:
+        print("Primary proxy is unreachable; using the fallback")
+    return up
+
+
+def _pick_proxy(use_primary: bool = True) -> tuple[str, bool]:
+    """(proxy URL or "", whether it is the primary). The primary when set, wanted and reachable, else the fallback."""
+    if use_primary and YTDLP_PROXY_PRIMARY and _primary_up():
+        return YTDLP_PROXY_PRIMARY, True
+    # YouTube ties a download link to the IP that asked for it, so a rotating proxy needs one IP per
+    # fetch: put {session} in the URL (e.g. login__sessid.{session}:password@host:port) for a fresh id each time.
+    return YTDLP_PROXY.replace("{session}", secrets.token_hex(4)), False
+
+
+def _network_opts(use_primary: bool = True) -> dict:
     """Cookies and proxy for yt-dlp, when configured."""
+    return _network_opts_and_source(use_primary)[0]
+
+
+def _network_opts_and_source(use_primary: bool = True) -> tuple[dict, bool]:
+    """The options, and whether their proxy is the primary one."""
     opts: dict = {}
     if YTDLP_COOKIES_FILE and os.path.exists(YTDLP_COOKIES_FILE):
         opts["cookiefile"] = YTDLP_COOKIES_FILE
-    if YTDLP_PROXY:
-        # YouTube ties a download link to the IP that asked for it, so a rotating proxy needs one IP per
-        # fetch: put {session} in the URL (e.g. login__sessid.{session}:password@host:port) for a fresh id each time.
-        opts["proxy"] = YTDLP_PROXY.replace("{session}", secrets.token_hex(4))
-    return opts
+    proxy, on_primary = _pick_proxy(use_primary)
+    if proxy:
+        opts["proxy"] = proxy
+    return opts, on_primary
 
 
 def _search_youtube(query: str, limit: int = 5) -> list:
     ytsearch = f"ytsearch{limit}:{query}"
 
-    with yt_dlp.YoutubeDL({
-        "quiet": True,
-        "skip_download": True,
-        "extract_flat": True,
-        "socket_timeout": 30,
-        "retries": 3,
-        **_network_opts(),
-    }) as ydl:
-        info = ydl.extract_info(ytsearch, download=False)
+    for use_primary in (True, False):
+        net, on_primary = _network_opts_and_source(use_primary)
+        opts = {
+            "quiet": True,
+            "skip_download": True,
+            "extract_flat": True,
+            "socket_timeout": 30,
+            "retries": 3,
+            **net,
+        }
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(ytsearch, download=False)
+            break
+        except yt_dlp.utils.YoutubeDLError:
+            if not on_primary:
+                raise
+            print("Search through the primary proxy failed; trying the fallback")
 
     if not info or "entries" not in info:
         raise ValueError(f"No results found for query: {query}")
@@ -194,7 +241,12 @@ def _abort_if_slow(clock=time.monotonic):
 
 def _download(sid: str, search_term: str, url: str, cancelled=None) -> None:
     audio_path = os.path.join(RAW_AUDIO_DIR, sid + ".%(ext)s")
-    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+    use_primary = True  # the primary proxy gets one try; if it fails, the rest go through the fallback
+    attempt = 0
+    while True:
+        net, on_primary = _network_opts_and_source(use_primary)
+        if not on_primary:
+            attempt += 1  # a failure on the primary does not use up one of the fallback's attempts
         ydl_opts = {
             "format": "bestaudio/best",
             "postprocessors": [
@@ -211,10 +263,10 @@ def _download(sid: str, search_term: str, url: str, cancelled=None) -> None:
             "retries": 5,
             "fragment_retries": 5,
             # built per attempt: a rotating proxy gives each attempt a new IP
-            **_network_opts(),
+            **net,
         }
         hooks = []
-        if YTDLP_PROXY:  # without one the next attempt has the same IP: waiting is all there is
+        if "proxy" in net:  # without one the next attempt has the same IP: waiting is all there is
             hooks.append(_abort_if_slow())
         if cancelled:  # raises when an admin cancels the song; it ends the download wherever it is
             hooks.append(lambda _progress: cancelled())
@@ -225,8 +277,12 @@ def _download(sid: str, search_term: str, url: str, cancelled=None) -> None:
                 ydl.download([url])
             break
         except yt_dlp.utils.DownloadError as exc:
+            if on_primary:
+                print(f"Download for '{search_term}' through the primary proxy failed ({str(exc)[:80]}); trying the fallback")
+                use_primary = False
+                continue
             # Without a proxy the next attempt would use the same IP and fail the same way.
-            if not YTDLP_PROXY or attempt == DOWNLOAD_ATTEMPTS:
+            if not YTDLP_PROXY or attempt >= DOWNLOAD_ATTEMPTS:
                 raise
             print(f"Download attempt {attempt} for '{search_term}' failed ({str(exc)[:80]}); trying another IP")
 

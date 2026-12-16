@@ -235,24 +235,6 @@ struct StageControls: View {
   var body: some View {
     HStack(spacing: 8) {
       Button {
-        singing.showMelody.toggle()
-      } label: {
-        LucideIcon("music", size: 22)
-      }
-      .background(.white.opacity(singing.showMelody ? 0.2 : 0), in: Circle())
-      .help(singing.showMelody ? "Hide melody" : "Show melody")
-      if singing.showMelody {
-        Slider(value: Bindable(singing).melodyDetail, in: 0...1).stableCursor(.link).frame(width: 80)
-          .controlSize(.mini).accessibilityLabel("Melody detail")
-      }
-      Button {
-        singing.toggleMic()
-      } label: {
-        LucideIcon(singing.micOn ? "mic" : "mic-off", size: 22)
-      }
-      .background(.white.opacity(singing.micOn ? 0.2 : 0), in: Circle())
-      .help(singing.micError ?? (singing.micOn ? tr("Turn microphone off") : tr("Sing with microphone")))
-      Button {
         mixerOpen.toggle()
       } label: {
         LucideIcon("sliders-horizontal", size: 22)

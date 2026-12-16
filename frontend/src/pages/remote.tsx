@@ -3,7 +3,7 @@ import { authEnabled, signOut, useAuthStore } from 'src/lib/auth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Check, ChevronLeft, ListMusic, LogOut, Mic, Minus, Music, Pause, Play, Plus, RotateCcw, Search, SkipBack, SkipForward, Video, Volume2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, House, ListMusic, LogOut, Mic, Minus, Music, Pause, Play, Plus, RotateCcw, Search, SkipBack, SkipForward, Tv, Video, Volume2, X } from 'lucide-react';
 import placeholder from 'src/assets/placeholder.png';
 import AppScrollbar from 'src/components/Scrollbar';
 import { resolveRoomCode } from 'src/apis/room';
@@ -22,13 +22,13 @@ import { Skeleton } from 'src/components/ui/skeleton';
 import { CircularProgress } from 'src/components/ui/progress';
 import { useDebounce, useDebouncedCallback } from 'src/hooks/debounce';
 import { useLyricsOffset } from 'src/hooks/lyricsOffset';
-import { useMelodyMode } from 'src/hooks/melodyMode';
 import { useVideoMode } from 'src/hooks/videoMode';
 import { LANGUAGES, useLanguageStore, useT } from 'src/i18n';
 import { cn } from 'src/lib/utils';
 import { Collection, Track } from 'src/models/spotify';
 import { connectSpotify, importSpotifyPlaylist, isSpotifyConnected, SpotifyForbidden, SpotifyNeedsReconnect, spotifyAvailable, spotifyPlaylists, useImportProgress } from 'src/lib/spotify';
-import { fetchCharts, ProviderMark, SECTIONS, topCategoriesQuery } from 'src/pages/browse';
+import { fetchCharts, ProviderMark } from 'src/pages/browse';
+import { ChartCard } from 'src/components/ChartCard';
 import { chartLabels } from 'src/utils/charts';
 import { useTrackStore } from 'src/store';
 import { usePlayer, usePlayerStore, useQueue } from 'src/store/player';
@@ -41,9 +41,9 @@ import { getUniqueId } from 'src/utils';
 import { publicUrl } from 'src/utils/publicUrl';
 import { api } from 'src/utils/api';
 
-type Tab = 'now' | 'queue' | 'add' | 'settings';
+type Tab = 'now' | 'queue' | 'add' | 'tv' | 'settings';
 
-const TABS: Tab[] = ['now', 'queue', 'add', 'settings'];
+const TABS: Tab[] = ['now', 'queue', 'add', 'tv', 'settings'];
 
 /**
  * Where the remote is lives in the URL (`?tab=add&q=…`) and in the history entry's state (an opened playlist), so
@@ -59,6 +59,74 @@ const formatTime = (seconds: number) => {
 
 /** A thumb that is always visible: there is no hover on a phone to reveal it. */
 const SLIDER = 'h-8 [&_[data-slot=thumb]]:size-5 [&_[data-slot=thumb]]:opacity-100 [&_[data-slot=range]]:bg-primary';
+
+/**
+ * The phone is a remote and also a browser of its own: the chart or playlist opened here is
+ * opened on the TV too (and closing it takes the TV home). Searching never is: it stays on the phone.
+ */
+function useShowOnTv(collection: Collection | null) {
+  const roomId = useActiveRoomId();
+  const connected = useWebSocketStore((state) => state.connected);
+  const sendMessage = useWebSocketStore((state) => state.sendMessage);
+  const id = collection?.id;
+  const name = collection?.name;
+  const type = collection?.type;
+  useEffect(() => {
+    if (!connected || !roomId || roomId === 'default') return;
+    const screen = id ? { kind: 'collection', id, name, type } : { kind: 'home' };
+    sendMessage({ type: 'jam', action: 'screen', roomId, data: { screen } });
+  }, [connected, roomId, id, name, type, sendMessage]);
+}
+
+type TvKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'home';
+
+/**
+ * The phone as a TV remote: arrows, OK, Back and Home move the selection on the TV's own screens (the launcher, a
+ * chart's songs), the way a TV's remote would. Play, pause and volume are on the other tabs.
+ */
+function TvRemote() {
+  const t = useT();
+  const roomId = useActiveRoomId();
+  const sendMessage = useWebSocketStore((state) => state.sendMessage);
+  const press = (key: TvKey) => {
+    navigator.vibrate?.(8);
+    sendMessage({ type: 'jam', action: 'key', roomId, data: { key } });
+  };
+  const arrow = (key: TvKey, icon: React.ReactNode, label: string, position: string) => (
+    <button
+      aria-label={label}
+      onClick={() => press(key)}
+      className={cn('absolute flex size-20 items-center justify-center rounded-full text-foreground transition-transform hover:bg-accent active:scale-95 active:bg-primary/25', position)}
+    >
+      {icon}
+    </button>
+  );
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-8 px-6">
+      <div className="relative size-72 shrink-0 rounded-full border bg-card">
+        {arrow('up', <ChevronUp className="size-9" />, 'Up', 'top-1 left-1/2 -translate-x-1/2')}
+        {arrow('down', <ChevronDown className="size-9" />, 'Down', 'bottom-1 left-1/2 -translate-x-1/2')}
+        {arrow('left', <ChevronLeft className="size-9" />, 'Left', 'top-1/2 left-1 -translate-y-1/2')}
+        {arrow('right', <ChevronRight className="size-9" />, 'Right', 'top-1/2 right-1 -translate-y-1/2')}
+        <button
+          onClick={() => press('ok')}
+          className="absolute top-1/2 left-1/2 flex size-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-primary text-lg font-bold text-primary-foreground active:opacity-80"
+        >
+          {t('remote.tvOk')}
+        </button>
+      </div>
+      <div className="flex gap-4">
+        <Button variant="outline" size="lg" className="h-14 w-32 rounded-full transition-transform hover:bg-accent active:scale-95 active:bg-primary/25" onClick={() => press('back')}>
+          <ChevronLeft /> {t('remote.tvBack')}
+        </Button>
+        <Button variant="outline" size="lg" className="h-14 w-32 rounded-full transition-transform hover:bg-accent active:scale-95 active:bg-primary/25" onClick={() => press('home')}>
+          <House /> {t('remote.tvHome')}
+        </Button>
+      </div>
+      <p className="max-w-xs text-center text-xs text-muted-foreground">{t('remote.tvHint')}</p>
+    </div>
+  );
+}
 
 /** Placeholder song rows while a list loads. */
 function SongRowsSkeleton({ rows = 6, label }: { rows?: number; label: string }) {
@@ -322,12 +390,6 @@ function usePitchBroadcast() {
   }, [micOn, roomId]);
 }
 
-/** The melody on the TV. Singing into this phone is the Sing tab (see PartyPanel). */
-function useSinging() {
-  const { showMelody, setShowMelody } = useMelodyMode();
-  return { showMelody, setShowMelody };
-}
-
 const SYNC_STEP = 0.1;
 const SYNC_LIMIT = 30;
 
@@ -338,13 +400,11 @@ function RemoteAdjustments() {
   const { fullVocal, guideLevel, semitone, hostPitchShift, volume } = p;
   const { ahead, setAhead, approximate, videoId } = useLyricsOffset();
   const { showVideo, setShowVideo } = useVideoMode();
-  const { showMelody, setShowMelody } = useSinging();
   const setSync = (next: number) => setAhead(Math.round(Math.max(-SYNC_LIMIT, Math.min(SYNC_LIMIT, next)) * 10) / 10);
   return (
     <div className="space-y-2 pt-1">
-      <div className={cn('grid gap-2', videoId ? 'grid-cols-3' : 'grid-cols-2')}>
+      <div className={cn('grid gap-2', videoId ? 'grid-cols-2' : 'grid-cols-1')}>
         <ToggleChip label={t('remote.vocals')} icon={<Mic className="size-5" />} pressed={p.fullVocal} onClick={() => p.toggleVocal()} />
-        <ToggleChip label={t('remote.melody')} icon={<Music className="size-5" />} pressed={showMelody} onClick={() => setShowMelody(!showMelody)} />
         {videoId && <ToggleChip label={t('remote.video')} icon={<Video className="size-5" />} pressed={showVideo} onClick={() => setShowVideo(!showVideo)} />}
       </div>
       <div className="divide-y rounded-xl border bg-card px-3">
@@ -564,54 +624,21 @@ function Charts({ onOpen }: { onOpen: (collection: Collection) => void }) {
           </button>
         ))}
       </div>
-      <div className="mt-1 grid grid-cols-2 gap-2">
-        {source.charts.map((chart) => {
-          const { title, subtitle } = chartLabels(source.id, chart.id);
-          return (
-            <button
-              key={chart.id}
-              onClick={() => onOpen(chart as Collection)}
-              className="flex h-14 min-w-0 items-center gap-2.5 rounded-xl border bg-card px-3 text-left active:bg-secondary"
-            >
-              <ProviderMark source={source.id} className="size-6" />
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold">{title ? t(title) : chart.name}</span>
-                <span className="block truncate text-xs text-muted-foreground">{t(subtitle)}</span>
-              </span>
-            </button>
-          );
-        })}
+      <div className="mt-1 grid grid-cols-2 gap-3">
+        {source.charts.map((chart) => (
+          <ChartCard key={chart.id} source={source.id} sourceName={source.name} chart={chart as Collection} onOpen={onOpen} />
+        ))}
       </div>
     </section>
   );
 }
 
-/** The home page's playlists, a row per language. */
+/** The home page's playlists: the services' charts, then the phone's own Spotify ones. */
 function Playlists({ onOpen, onOpenSpotify }: { onOpen: (collection: Collection) => void; onOpenSpotify: (collection: Collection) => void }) {
-  const t = useT();
-  const { data: categories, isLoading } = useQuery(topCategoriesQuery);
   return (
     <>
       <Charts onOpen={onOpen} />
-      {isLoading && <ShelfSkeleton />}
       {spotifyAvailable && <SpotifyPlaylists onOpen={onOpenSpotify} />}
-      {SECTIONS.map((section) => {
-        const collections = categories?.[section.keyword] || [];
-        if (collections.length === 0) return null;
-        return (
-          <section key={section.keyword} className="mt-4">
-            <h3 className="mb-2 px-4 text-sm font-semibold">{t(section.name)}</h3>
-            <div className="no-scrollbar flex gap-3 overflow-x-auto px-4">
-              {collections.map((collection) => (
-                <button key={collection.id} className="w-32 shrink-0 text-left" onClick={() => onOpen(collection)}>
-                  <img referrerPolicy="no-referrer" src={collection.images?.[0]?.url || placeholder} alt="" className="aspect-square w-full rounded-lg object-cover shadow-md" />
-                  <span className="mt-1.5 line-clamp-2 text-xs font-medium">{collection.name}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        );
-      })}
     </>
   );
 }
@@ -747,6 +774,7 @@ function AddSongs() {
   // opening pushes a history entry, so Back (and the swipe) closes it
   const openPlaylist = (c: Collection, spotify: boolean) => navigate(location, { state: { playlist: c, spotify } satisfies RemoteState });
   // a restored tab may have nothing behind it to go back to
+  useShowOnTv(playlist && !fromSpotify ? playlist : null);
   const closePlaylist = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate(location, { replace: true, state: null }));
 
   useEffect(() => {
@@ -1035,6 +1063,7 @@ export default function RemoteView() {
     { id: 'now', label: t('remote.nowPlaying'), icon: <Play className="size-5" /> },
     { id: 'queue', label: t('remote.queue'), icon: <ListMusic className="size-5" />, badge: queueLength },
     { id: 'add', label: t('remote.add'), icon: <Search className="size-5" /> },
+    { id: 'tv', label: t('remote.tv'), icon: <Tv className="size-5" /> },
     {
       id: 'settings',
       label: '', // the avatar says it: a label under a face is just noise
@@ -1056,10 +1085,11 @@ export default function RemoteView() {
         {tab === 'now' && <NowPlaying onAdd={() => setTab('add')} />}
         {tab === 'queue' && <UpNext />}
         {tab === 'add' && <AddSongs />}
+        {tab === 'tv' && <TvRemote />}
         {tab === 'settings' && <RemoteSettings onEditProfile={() => setProfileOpen(true)} />}
       </main>
 
-      <nav className="grid h-16 shrink-0 grid-cols-4 border-t bg-card" aria-label="Remote">
+      <nav className="grid h-16 shrink-0 grid-cols-5 border-t bg-card" aria-label="Remote">
         {tabs.map(({ id, label, name, icon, badge }) => (
           <button
             key={id}

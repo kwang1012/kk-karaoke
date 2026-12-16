@@ -4,7 +4,7 @@ import { useSettingStore } from 'src/store/setting';
 import { Route, Routes, HashRouter, BrowserRouter, Navigate, useLocation, useParams } from 'react-router-dom';
 import Layout from './layouts/Layout';
 import LyricsView from './pages/lyrics';
-import BrowseView, { MainView, topCategoriesQuery } from './pages/browse';
+import BrowseView, { MainView, fetchCharts } from './pages/browse';
 import PlaylistView from './pages/playlist';
 import SpotifyPlaylists, { SpotifyCallback } from './pages/spotify';
 import SearchView from './pages/search';
@@ -63,7 +63,7 @@ const queryClient = new QueryClient({
   },
 });
 // start loading the home page data before the route renders
-queryClient.prefetchQuery(topCategoriesQuery).catch(() => {});
+queryClient.prefetchQuery({ queryKey: ['charts'], queryFn: fetchCharts, staleTime: 60 * 60 * 1000 }).catch(() => {});
 
 const Providers = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={queryClient}>

@@ -268,7 +268,9 @@ extension StemDownloadTests {
         player.setFollower(true)
         player.follow(Track(id: "current", name: "Current", videoId: "M7lc1UVf-VE"), using: makeClient())
         let host = NSHostingView(rootView: NowPlayingView()
-            .environment(player).environment(SingingModel()).defaultAppStorage(defaults))
+            .environment(player).environment(SingingModel())
+            .environment(RoomModel(defaults: UserDefaults(suiteName: "test.stem.\(UUID().uuidString)")!))
+            .defaultAppStorage(defaults))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host

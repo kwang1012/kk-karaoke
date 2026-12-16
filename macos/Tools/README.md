@@ -16,5 +16,7 @@ Host credentials are entered in the app; only the session is saved in macOS Keyc
 ## Provider logos
 
 `brand-spotify`, `brand-applemusic` and `brand-youtubemusic` in the asset catalog are the [Simple Icons](https://simpleicons.org)
-glyphs (CC0), converted to PDF with `rsvg-convert` and used as template images. KKBOX has no Simple Icons glyph, so the
-app draws a plain "K" monogram for it instead of imitating the logo.
+glyphs (CC0), converted to PDF with `rsvg-convert` and used as template images. `brand-kkbox` is KKBOX's own app icon
+(the hexagon K), taken from its brand page (https://www.kkbox.com/about/tw/en/logo) and used as it is, in colour, as its
+guidelines ask: the PNG inside that page's `app_icon.svg`, not recoloured or restyled. The web app has the same file at
+`frontend/public/brands/kkbox.png`.

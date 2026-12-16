@@ -4,7 +4,17 @@ import Testing
 
 @MainActor
 struct ProductionBackendTests {
+    /// A developer may have pointed this Mac's debug builds at a local server (`defaults write ... devServer`): the
+    /// tests are about the production addresses, so they run without it and put it back afterwards.
+    private func withoutDevServer() -> () -> Void {
+        let saved = UserDefaults.standard.object(forKey: "devServer")
+        UserDefaults.standard.removeObject(forKey: "devServer")
+        return { UserDefaults.standard.set(saved, forKey: "devServer") }
+    }
+
     @Test func theAppAlwaysTalksToProduction() {
+        let restore = withoutDevServer()
+        defer { restore() }
         let model = AppModel()
         #expect(model.client?.baseURL.absoluteString == "https://api.kkaraoke.app/api")
         #expect(model.serverText == "https://api.kkaraoke.app/api")
@@ -21,6 +31,8 @@ struct ProductionBackendTests {
     }
 
     @Test func invitesPointAtTheWebApp() {
+        let restore = withoutDevServer()
+        defer { restore() }
         let room = RoomModel(defaults: UserDefaults(suiteName: "test.prod.\(UUID().uuidString)")!)
         #expect(room.joinLink(room: "abc-123")?.absoluteString == "https://kkaraoke.app/join?room=abc-123")
     }

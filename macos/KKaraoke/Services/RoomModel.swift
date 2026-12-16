@@ -137,6 +137,22 @@ final class RoomModel {
     @ObservationIgnored private var clockTask: Task<Void, Never>?
     /// The duet this Mac is singing in. While it lasts the room's own player is silent: every device plays the song.
     private(set) var duet: DuetStart?
+    /// The chart or playlist a phone shows on the TV; nil is the TV's own home.
+    private(set) var tvScreen: Collection?
+    /// The last key pressed on a remote (or this Mac's keyboard) for the TV's own screens. Each press is new, even when it repeats.
+    /// The launcher is on its home screen (Esc closes the TV window there; elsewhere it goes back).
+    var tvAtHome = true
+    /// The TV's menu is open over a song that has started (Back from the lyrics); it shows the song again on request or with the next one.
+    var tvBrowsing = false
+    private(set) var tvKey: TVKeyPress?
+
+    struct TVKeyPress: Equatable {
+        enum Key: String { case up, down, left, right, ok, back, home }
+        let id = UUID()
+        let key: Key
+    }
+
+    func pressTVKey(_ key: TVKeyPress.Key) { tvKey = TVKeyPress(key: key) }
     /// The last duet this Mac left: the room remembers a finished duet, and it must not be joined again.
     @ObservationIgnored private var endedDuet: DuetStart?
 
@@ -398,6 +414,8 @@ final class RoomModel {
         var components = URLComponents(url: AppModel.webApp, resolvingAgainstBaseURL: false)
         components?.path = "/join"
         components?.queryItems = [URLQueryItem(name: "room", value: room)]
+        // a development server is not the web app's own backend: tell the page where to find it
+        if let dev = AppModel.devServer { components?.queryItems?.append(URLQueryItem(name: "backend", value: "\(dev):8000")) }
         return components?.url
     }
 
@@ -867,6 +885,14 @@ final class RoomModel {
         case "control": if !isFollowing, duet == nil { runControl(message.op, data) }
         case "player": applyPlayer(data?["deviceId"]?.string)
         case "duet": applyDuet(message)
+        case "key":
+            if let name = data?["key"]?.string, let key = TVKeyPress.Key(rawValue: name) { pressTVKey(key) }
+        case "screen":
+            if let screen = data?["screen"], screen["kind"]?.string == "collection", let id = screen["id"]?.string {
+                tvScreen = Collection(id: id, name: screen["name"]?.string ?? "", type: screen["type"]?.string ?? "playlist")
+            } else {
+                tvScreen = nil
+            }
         default: break
         }
     }

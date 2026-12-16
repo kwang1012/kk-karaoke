@@ -16,7 +16,14 @@ struct TVView: View {
   @State private var change: ChangeNotice?
   @AppStorage("showVideo") private var showVideo = false
   @State private var trackChangedAt = Date.distantPast
+  /// The song has been played: until then (a song queued and waiting for the phone's play) the TV stays on its home.
+  @State private var hasStarted = false
   @AppStorage(PlayerModel.duetEarlyKey) private var duetEarlyMs = 0.0
+
+  /// The TV's own menu is showing instead of the lyrics stage.
+  private var launcherShown: Bool { player.track == nil || !stageShown || room.tvBrowsing }
+
+  private var stageShown: Bool { hasStarted || player.isPlaying || player.currentTime > 0.5 }
 
   var body: some View {
     GeometryReader { geometry in
@@ -44,7 +51,7 @@ struct TVView: View {
           endPoint: .bottom
         )
         .ignoresSafeArea()
-        if let track = player.track {
+        if let track = player.track, stageShown, !room.tvBrowsing {
           VStack(spacing: 0) {
             HStack(alignment: .top, spacing: unit * 3) {
               VStack(alignment: .leading, spacing: 4) {
@@ -68,47 +75,17 @@ struct TVView: View {
               lyrics(unit: unit).opacity(showVideo ? 0 : 1).accessibilityHidden(showVideo)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             footer(unit: unit)
-          }.padding(.horizontal, unit * 5).padding(.top, max(unit * 3, 64)).padding(.bottom, unit * 2.5)
+          }.padding(.horizontal, unit * 5).padding(.top, max(unit * 1.5, 24)).padding(.bottom, unit * 2.5)
         } else {
-          VStack(spacing: unit * 2.5) {
-            HStack(spacing: unit * 1.2) {
-              Image("AppLogo").resizable().scaledToFit().frame(width: unit * 5, height: unit * 5)
-              Text("KKaraoke").font(.system(size: unit * 4, weight: .bold))
-            }
-            Text("Join the room and add your first song").font(
-              .system(size: unit * 2.2, weight: .medium))
-            joinCard(unit: unit, large: true)
-          }
+          TVLauncher(unit: unit)
         }
         VStack {
-          HStack {
-            Spacer()
-            if controlsVisible {
-              Button {
-                window?.toggleFullScreen(nil)
-              } label: {
-                LucideIcon(isFullscreen ? "minimize" : "maximize", size: 16)
-              }
-              .buttonStyle(WebButtonStyle(background: .black.opacity(0.4)))
-              .keyboardShortcut("f", modifiers: [])
-              .help(isFullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)")
-              .accessibilityLabel(isFullscreen ? "Exit fullscreen" : "Enter fullscreen")
-              Button {
-                dismissWindow(id: "tv")
-              } label: {
-                Label("Exit TV", lucide: "log-out")
-              }
-              .buttonStyle(WebButtonStyle(background: .black.opacity(0.4)))
-            }
-          }
-          .overlay(alignment: .center) {
-            if player.track != nil, !player.isPlaying, player.status == .ready {
-              Label("Paused", lucide: "pause").padding(10)
-                .background(.black.opacity(0.5), in: Capsule()).allowsHitTesting(false)
-            }
+          if !launcherShown, !player.isPlaying, player.status == .ready {
+            Label("Paused", lucide: "pause").padding(10)
+              .background(.black.opacity(0.5), in: Capsule()).allowsHitTesting(false)
           }
           Spacer()
-          if player.track != nil {
+          if !launcherShown {
             HStack(spacing: 12) {
               Button {
                 player.perform(.previous)
@@ -172,7 +149,16 @@ struct TVView: View {
     .onChange(of: player.lyricsLead) { _, lead in
       show(.init(icon: "timer", title: "Lyrics timing", value: (lead + 1.5) / 3, text: String(format: "%+.2f s", lead)))
     }
-    .onChange(of: player.track?.id) { trackChangedAt = .now }
+    .onChange(of: player.track?.id) {
+      trackChangedAt = .now
+      // A song that is already playing (its track resolved a moment after it started) has been played: pausing it
+      // must not take the TV back to its home.
+      // And the next song of the queue (wanted playing, still loading) keeps the stage instead of flashing the home.
+      hasStarted = player.isPlaying || player.currentTime > 0.5 || (hasStarted && room.wantsPlay)
+      room.tvBrowsing = false // the next song shows itself
+    }
+    .onAppear { if player.isPlaying { hasStarted = true } }
+    .onChange(of: player.isPlaying) { _, playing in if playing { hasStarted = true } }
     .onChange(of: player.trackDelay) { _, _ in
       // A new song brings its own saved timing: that is not something the singer changed.
       guard Date().timeIntervalSince(trackChangedAt) > 2 else { return }
@@ -243,24 +229,47 @@ struct TVView: View {
       displayActivity = nil
     }
     .focusable().focusEffectDisabled()
+    .onKeyPress(.return) {
+      guard launcherShown else { return .ignored }
+      room.pressTVKey(.ok)
+      return .handled
+    }
+    .onKeyPress(keys: [.delete, .deleteForward, KeyEquivalent("\u{8}"), KeyEquivalent("\u{7F}")]) { _ in
+      room.pressTVKey(.back)
+      return .handled
+    }
+    .onChange(of: room.tvKey) { _, press in
+      // Back or Home on the lyrics opens the menu over the song; the menu's own keys take it from there.
+      if let press, !launcherShown, press.key == .back || press.key == .home { room.tvBrowsing = true }
+    }
+    .onKeyPress("f") {
+      window?.toggleFullScreen(nil) // the green button does it too; F is for a remote keyboard
+      return .handled
+    }
     .onKeyPress(.escape) {
-      // Like any fullscreen window: Esc leaves fullscreen first, and only then closes the TV display.
+      // Esc is Back inside the launcher; at its home (or on the stage), like any fullscreen window: it leaves
+      // fullscreen first, and only then closes the TV display.
+      if launcherShown, !room.tvAtHome { room.pressTVKey(.back); return .handled }
       if isFullscreen { window?.toggleFullScreen(nil) } else { dismissWindow(id: "tv") }
       return .handled
     }
     .onKeyPress(.rightArrow) {
+      if launcherShown { room.pressTVKey(.right); return .handled }
       player.seek(to: min(player.duration, player.currentTime + 5))
       return .handled
     }
     .onKeyPress(.leftArrow) {
+      if launcherShown { room.pressTVKey(.left); return .handled }
       player.seek(to: max(0, player.currentTime - 5))
       return .handled
     }
     .onKeyPress(.upArrow) {
+      if launcherShown { room.pressTVKey(.up); return .handled }
       player.perform(.volume(player.masterVolume + 0.05))
       return .handled
     }
     .onKeyPress(.downArrow) {
+      if launcherShown { room.pressTVKey(.down); return .handled }
       player.perform(.volume(player.masterVolume - 0.05))
       return .handled
     }
@@ -344,11 +353,12 @@ struct TVView: View {
   private func footer(unit: CGFloat) -> some View {
     VStack(spacing: unit * 1.6) {
       let _ = player.seekCount
-      SongProgress(unit: unit)
+      SongProgress(unit: unit, compact: showVideo)
       HStack(alignment: .bottom, spacing: unit * 3) {
         VStack(alignment: .leading, spacing: unit * 0.7) {
           if !room.upcoming.isEmpty {
-            Text("UP NEXT").font(.system(size: unit * 1.1, weight: .medium)).opacity(0.6)
+            // Over the video the songs stay, dimmed and without the label, so the picture is clear.
+            if !showVideo { Text("UP NEXT").font(.system(size: unit * 1.1, weight: .medium)).opacity(0.6) }
             HStack(spacing: unit * 1.2) {
               ForEach(Array(room.upcoming.prefix(3)), id: \.queueID) { track in
                 HStack(spacing: unit * 0.7) {
@@ -366,7 +376,7 @@ struct TVView: View {
                 .frame(maxWidth: unit * 20, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
               }
-            }
+            }.opacity(showVideo ? 0.6 : 1)
           }
           if let score = singing.score, singing.micOn || singing.remoteSinging {
             Text("Score \(score)").font(.system(size: unit * 1.5, weight: .bold).monospacedDigit())
@@ -516,6 +526,8 @@ struct TVLyricsPlacement {
 private struct SongProgress: View {
   @Environment(PlayerModel.self) private var player
   var unit: CGFloat
+  /// Over the video: no times, a hairline bar.
+  var compact = false
   @State private var fraction = 0.0
   @State private var time = 0.0
 
@@ -523,16 +535,18 @@ private struct SongProgress: View {
 
   var body: some View {
     VStack(spacing: unit * 0.5) {
-      HStack {
-        Text(TrackRow.format(time))
-        Spacer()
-        Text(TrackRow.format(player.duration))
-      }.font(.system(size: unit * 1.4).monospacedDigit()).opacity(0.7)
+      if !compact {
+        HStack {
+          Text(TrackRow.format(time))
+          Spacer()
+          Text(TrackRow.format(player.duration))
+        }.font(.system(size: unit * 1.4).monospacedDigit()).opacity(0.7)
+      }
       GeometryReader { proxy in
         Capsule().fill(.white.opacity(0.2)).overlay(alignment: .leading) {
           Capsule().fill(.white.opacity(0.9)).frame(width: proxy.size.width * fraction)
         }
-      }.frame(height: max(3, unit * 0.45))
+      }.frame(height: compact ? max(2, unit * 0.2) : max(3, unit * 0.45)).opacity(compact ? 0.6 : 1)
     }
     .task(id: Key(playing: player.isPlaying, seeks: player.seekCount, track: player.track?.id)) {
       var first = true

@@ -40,9 +40,9 @@ export function chartLabels(source: string, id: string): { title: TranslationKey
   return { title, subtitle };
 }
 
-/** KKBOX has no glyph to use, so it gets a plain letter. */
+/** KKBOX's own app icon, from its brand page (https://www.kkbox.com/about/tw/en/logo). */
 export const PROVIDER_LOGO: Record<string, string | null> = {
-  kkbox: null,
+  kkbox: '/brands/kkbox.png',
   spotify: '/brands/spotify.svg',
   apple: '/brands/applemusic.svg',
   ytmusic: '/brands/youtubemusic.svg',

@@ -44,6 +44,8 @@ class WebSocketManager:
         # Singing together: each room's lobby and session, and which duet member each socket is.
         self.duets = DuetRegistry()
         self.duet_members: Dict[WebSocket, str] = {}
+        # The screen a remote last showed on each room's TV (collections only: the home is the TV's own start).
+        self.screens: Dict[str, dict] = {}
 
     def add_client(self, websocket):
         print("New client connected:", websocket.client)
@@ -94,11 +96,33 @@ class WebSocketManager:
         active = self.jam_interface.claim_player(room_id, device_id, only_if_free=bool(data.get("ifFree")))
         await self.multicast(room_id, self._player_message(room_id, active))
 
+    async def handle_screen_message(self, socket, room_id: str, message: dict):
+        """A remote shows a screen on the TV (the home, or a chart or playlist). Relayed as it is and remembered, so a TV
+        that opens later still shows what the remote shows. Nothing about it is kept in Redis: a TV starts at home."""
+        screen = (message.get("data") or {}).get("screen")
+        if not isinstance(screen, dict) or screen.get("kind") not in ("home", "collection"):
+            return
+        if screen["kind"] == "home":
+            self.screens.pop(room_id, None)
+        else:
+            self.screens[room_id] = message
+        await self.multicast(room_id, message, socket=socket)
+
+    TV_KEYS = ("up", "down", "left", "right", "ok", "back", "home")
+
+    async def handle_key_message(self, socket, room_id: str, message: dict):
+        """A remote's arrow, OK, Back or Home key for the TV's menus. Only relayed: nothing is kept."""
+        if (message.get("data") or {}).get("key") not in self.TV_KEYS:
+            return
+        await self.multicast(room_id, message, socket=socket)
+
     async def disconnect(self, client: WebSocket, room_id: str, user: User):
         if room_id in self.rooms:
             self.rooms[room_id] = [
                 (uid, ws) for (uid, ws) in self.rooms[room_id] if ws != client
             ]
+            if not self.rooms[room_id]:
+                self.screens.pop(room_id, None)
         await self.release_if_gone(room_id, self.devices.pop(client, None))
         await self.multicast(room_id, {
             "type": "jam",
@@ -209,6 +233,12 @@ class WebSocketManager:
                 await socket.send_json(self._player_message(room_id, self.jam_interface.player_of(room_id)))
             except (RedisError, RuntimeError):
                 pass
+        shown = self.screens.get(room_id)
+        if shown:  # joining while a remote shows a screen on the TV
+            try:
+                await socket.send_json(convert_keys(shown))
+            except RuntimeError:
+                pass
         session = self.duets.get(room_id)
         if session:  # joining while people are singing together (or getting ready to)
             try:
@@ -304,6 +334,12 @@ class WebSocketManager:
             return
         if message.get("action") == "duet":
             await self.handle_duet_message(socket, room_id, message)
+            return
+        if message.get("action") == "screen":
+            await self.handle_screen_message(socket, room_id, message)
+            return
+        if message.get("action") == "key":
+            await self.handle_key_message(socket, room_id, message)
             return
         if message.get("action") == "update" and self.is_stale_player(socket, room_id):
             return

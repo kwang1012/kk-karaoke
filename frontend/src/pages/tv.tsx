@@ -471,17 +471,20 @@ export default function TvView() {
           </main>
 
           <footer>
-            <div className="mb-[0.5vw] flex justify-between text-[1.4vw] font-medium text-white/70 tabular-nums">
-              <span>{formatTime(progress)}</span>
-              <span>{formatTime(duration)}</span>
-            </div>
-            <div className="mb-[1.6vw] h-[0.45vw] overflow-hidden rounded-full bg-white/20">
+            {/* Over the video the footer shrinks to a hairline and the next song, so the picture stays clear. */}
+            {!overVideo && (
+              <div className="mb-[0.5vw] flex justify-between text-[1.4vw] font-medium text-white/70 tabular-nums">
+                <span>{formatTime(progress)}</span>
+                <span>{formatTime(duration)}</span>
+              </div>
+            )}
+            <div className={cn('overflow-hidden rounded-full bg-white/20', overVideo ? 'mb-[1vw] h-[0.2vw] opacity-60' : 'mb-[1.6vw] h-[0.45vw]')}>
               <div className="h-full rounded-full bg-white/90 transition-[width] duration-200 ease-linear" style={{ width: `${duration ? Math.min(100, (progress / duration) * 100) : 0}%` }} />
             </div>
             <div className="flex items-end justify-between gap-[3vw]">
               <div className="flex min-w-0 flex-col gap-[0.7vw]">
-                {upNext.length > 0 && <span className="text-[1.1vw] font-medium tracking-wide text-white/60 uppercase">{t('remote.upNext')}</span>}
-                <div className="flex gap-[1.2vw]">
+                {upNext.length > 0 && !overVideo && <span className="text-[1.1vw] font-medium tracking-wide text-white/60 uppercase">{t('remote.upNext')}</span>}
+                <div className={cn('flex gap-[1.2vw]', overVideo && 'opacity-60')}>
                   {upNext.map((track) => (
                     <div key={`${track.id}-${track.timeAdded}`} className="flex min-w-0 max-w-[20vw] items-center gap-[0.7vw] rounded-full bg-black/40 py-[0.35vw] pr-[1.2vw] pl-[0.35vw] backdrop-blur">
                       <div className="relative size-[2.6vw] shrink-0">

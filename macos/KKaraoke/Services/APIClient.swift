@@ -71,13 +71,6 @@ struct APIClient: Sendable {
 
     func health() async throws -> Health { try await get(Health.self, "health") }
 
-    func topCategories(_ keywords: [String], refresh: Bool = false) async throws -> [String: [Collection]] {
-        struct Response: Decodable { var categories: [String: [Collection]] }
-        return try await cached("top-categories|\(keywords)", staleTime: Freshness.browse, refresh: refresh) {
-            try await self.get(Response.self, "top-categories", query: ["keyword": keywords.joined(separator: ",")]).categories
-        }
-    }
-
     func search(_ query: String) async throws -> SearchResults {
         struct Items<T: Decodable>: Decodable { var items: [T] }
         struct Results: Decodable {

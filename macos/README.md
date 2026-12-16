@@ -13,8 +13,20 @@ xcodegen generate        # the Xcode project is generated from project.yml
 open KKaraoke.xcodeproj  # then ⌘R
 ```
 
-The app always uses the production backend (`https://api.kkaraoke.app/api`, in `AppModel.productionAPI`): there is no
-setting for the address. To develop against a local backend, change that one constant.
+The app always uses the production backend (`https://api.kkaraoke.app/api`): there is no setting for the address. A
+**debug build** can be pointed at a server on your own network instead, to try the Mac app with a phone as its remote
+before anything is deployed (a release build ignores this):
+
+```bash
+# 1. the API and the web app, reachable from the phone (the API must listen on all interfaces)
+backend/.venv/bin/python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000   # AUTH_REQUIRED=0 for no login
+npm --prefix frontend run start                                                              # port 3000, already on the network
+# 2. this Mac's address on the network, given to the debug app (and `defaults delete ... devServer` to go back)
+defaults write app.kkaraoke.KKaraoke devServer "$(ipconfig getifaddr en0)"
+```
+
+Open the TV display and scan its QR code with the phone (on the same Wi-Fi): the code opens the local web app, already
+pointed at the local API.
 
 Tests: `xcodebuild -project KKaraoke.xcodeproj -scheme KKaraoke -destination 'platform=macOS' test`
 

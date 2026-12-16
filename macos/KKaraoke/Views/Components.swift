@@ -180,7 +180,7 @@ struct CollectionCard: View {
   }
 }
 
-/// A service's mark in its colour: its logo, or a letter for KKBOX, which has no glyph to use.
+/// A service's mark: its logo in its colour (KKBOX's is its own full-colour app icon, from its brand page, left as it is).
 struct ProviderMark: View {
   var source: String
   var size: CGFloat = 22
@@ -199,13 +199,16 @@ struct ProviderMark: View {
     case "spotify": "brand-spotify"
     case "apple": "brand-applemusic"
     case "ytmusic": "brand-youtubemusic"
+    case "kkbox": "brand-kkbox"
     default: nil
     }
   }
 
   var body: some View {
     Group {
-      if let asset {
+      if source == "kkbox" {
+        Image("brand-kkbox").resizable().interpolation(.high).scaledToFit()
+      } else if let asset {
         Image(asset).renderingMode(.template).resizable().scaledToFit().foregroundStyle(Self.color(source))
       } else {
         Text("K").font(.system(size: size * 0.62, weight: .heavy, design: .rounded)).foregroundStyle(.white)
@@ -216,18 +219,56 @@ struct ProviderMark: View {
   }
 }
 
-/// A chart from another service: a quiet card with the chart's name in the app's language. The service's
-/// colour is only a small mark, so a long list of charts stays calm.
+/// A chart from another service, shown like a playlist: a cover made of its first songs, its name in the app's
+/// language and where it comes from.
 struct ChartCard: View {
   var source: String
+  var sourceName: String
   var chart: Collection
   @State private var hovering = false
 
-  /// The chart's id says what it is: "chart:kkbox:297", "chart:ytmusic:tw:trending".
-  private var parts: [String] { chart.id.split(separator: ":").map(String.init) }
+  var body: some View {
+    NavigationLink(value: chart) {
+      VStack(alignment: .leading, spacing: 8) {
+        ChartMosaic(chart: chart)
+          .shadow(color: .black.opacity(hovering ? 0.22 : 0.12), radius: 8, y: 4)
+        Text(chart.chartTitle(in: source)).font(.callout.weight(.medium)).lineLimit(2)
+        Text("\(sourceName) · \(chart.chartSubtitle(in: source))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .padding(10)
+      .background(hovering ? AppTheme.card : .clear, in: RoundedRectangle(cornerRadius: 16))
+      .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+    .buttonStyle(.plain).stableCursor(.link)
+    .onHover { hovering = $0 }
+    .animation(.easeOut(duration: 0.15), value: hovering)
+    .accessibilityLabel("\(sourceName) \(chart.chartTitle(in: source))")
+  }
+}
 
-  private var title: String {
-    let key = parts.count > 2 ? parts[2] : ""
+/// A chart's cover: four different covers of its first songs, once its songs are known (opening the chart afterwards is cached).
+struct ChartMosaic: View {
+  @Environment(AppModel.self) private var model
+  var chart: Collection
+  @State private var covers: [URL] = []
+
+  var body: some View {
+    Mosaic(covers: covers)
+      .task(id: chart.id) {
+        guard covers.isEmpty, let client = model.client, let contents = try? await client.contents(of: chart) else { return }
+        var seen = Set<URL>()
+        covers = contents.tracks.compactMap(\.artworkURL).filter { seen.insert($0).inserted }
+      }
+  }
+}
+
+extension Collection {
+  /// The chart's id says what it is: "chart:kkbox:297", "chart:ytmusic:tw:trending".
+  private var chartParts: [String] { id.split(separator: ":").map(String.init) }
+
+  /// What a chart is called, in the app's language.
+  func chartTitle(in source: String) -> String {
+    let key = chartParts.count > 2 ? chartParts[2] : ""
     switch (source, key) {
     case ("kkbox", "297"): return tr("Mandarin")
     case ("kkbox", "390"): return tr("Western")
@@ -240,55 +281,49 @@ struct ChartCard: View {
     case (_, "kr"): return tr("Korea")
     case (_, "us"): return tr("United States")
     case (_, "global"): return tr("Global")
-    default: return chart.name
+    default: return name
     }
   }
 
-  private var subtitle: String {
+  /// How a chart is ranked.
+  func chartSubtitle(in source: String) -> String {
     switch source {
     case "kkbox": return tr("Daily chart")
     case "spotify": return tr("Daily top 50")
     case "apple": return tr("Top songs")
-    default: return parts.last == "trending" ? tr("Trending 20") : tr("Top 100")
+    default: return chartParts.last == "trending" ? tr("Trending 20") : tr("Top 100")
     }
-  }
-
-  var body: some View {
-    NavigationLink(value: chart) {
-      HStack(spacing: 12) {
-        ProviderMark(source: source, size: 28)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-          Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-        }
-        Spacer(minLength: 0)
-        LucideIcon("chevron-right", size: 14).foregroundStyle(.secondary).opacity(hovering ? 1 : 0)
-      }
-      .padding(.horizontal, 14).frame(height: 60)
-      .background(Color.primary.opacity(hovering ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 12))
-      .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)) }
-      .contentShape(RoundedRectangle(cornerRadius: 12))
-    }
-    .buttonStyle(.plain).stableCursor(.link)
-    .onHover { hovering = $0 }
-    .accessibilityLabel("\(source) \(title)")
   }
 }
 
-struct CollectionShelf: View {
-  var title: String
-  var collections: [Collection]
+/// Four different covers as one square, or the first one alone when there are fewer than four.
+struct Mosaic: View {
+  var covers: [URL]
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(title).font(.system(size: 18, weight: .semibold)).padding(.horizontal, 32)
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(alignment: .top, spacing: 0) {
-          ForEach(collections) { CollectionCard(collection: $0) }
+    Color.secondary.opacity(0.15)
+      .aspectRatio(1, contentMode: .fit)
+      .overlay {
+        if covers.count >= 4 {
+          GeometryReader { proxy in
+            let side = proxy.size.width / 2
+            VStack(spacing: 0) {
+              ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: 0) {
+                  ForEach(0..<2, id: \.self) { column in
+                    Artwork(url: covers[row * 2 + column], size: side, radius: 0)
+                  }
+                }
+              }
+            }
+          }
+        } else if let first = covers.first {
+          GeometryReader { Artwork(url: first, size: $0.size.width, radius: 0) }
+        } else {
+          LucideIcon("music.note").foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 20)
       }
-    }
+      .clipShape(RoundedRectangle(cornerRadius: 8))
   }
 }
 
